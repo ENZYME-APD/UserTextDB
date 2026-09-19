@@ -1,8 +1,19 @@
 # <img src="RhinoUserTextDatabase/icon.ico" width="48" align="top" /> UserText DB
-Excel-style database management for Rhino User Text.
 
-## Overview
-UserText DB provides a dynamic, spreadsheet-like interface directly inside Rhino to view, select, batch-edit, and organize object metadata (UserText).
+![Version](https://img.shields.io/badge/version-1.1.0_Beta-blue.svg)
+![Platform](https://img.shields.io/badge/platform-Rhino_8-black.svg)
+![Brand](https://img.shields.io/badge/by-Enzyme-4CAF50.svg)
+
+**UserText DB** is a powerful, lightning-fast spreadsheet interface for managing Rhino User Text attributes. Built by [Enzyme](https://www.weareenzyme.com/), it replaces Rhino's native, one-object-at-a-time attribute panel with an interactive, Excel-style grid that makes handling metadata, BIM information, and model data effortless.
+
+## 📖 Our Story: Light-BIM & Data-Driven Design
+At Enzyme, we have spent years experimenting with the concept of **"Light-BIM"**. Influenced by our 20-year experience using Archicad, and inspired by Grasshopper mentor [Ismael Sanz](https://www.linkedin.com/in/ismasanz/)'s obsession with data-driven design workflows (and Elefront), we’ve developed workflows that rely heavily on the key-value pairs of UserText in Rhino. 
+
+Whether it is masterplanning, architectural design, or developing complex geometrical features, we leverage this data to enable computational workflows for geometry automation and data extraction. Our philosophy is simple: **Minimal input, maximum output.**
+
+Because we seamlessly integrate our Rhino models with highly developed BIM models—interchanging data bi-directionally—we needed a tool that could handle massive amounts of metadata. Rhino's native properties panel couldn't keep up. That is why we decided to design our own Rhino plugin: to multiply the usability of Rhino's native features and enable proper spreadsheet/database workflows with absolute ease.
+
+
 
 ## Features
 - **Dynamic Grouping:** Group objects by any metadata column, up to 3 levels deep.
