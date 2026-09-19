@@ -1,4 +1,4 @@
-# <img src="RhinoUserTextDatabase/Resources/logo.png" width="48" align="top" /> UserText DB
+# <img src="RhinoUserTextDatabase/icon.ico" width="48" align="top" /> UserText DB
 Excel-style database management for Rhino User Text.
 
 ## Overview
