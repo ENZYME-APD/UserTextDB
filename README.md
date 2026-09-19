@@ -94,7 +94,7 @@ Enable the `.*` toggle button next to the search bar to bypass standard text sea
 - `^Level [1-5]$` : Finds exact matches for "Level 1" through "Level 5", ignoring "Level 10".
 - `(?i)concrete` : Case-insensitive search. Finds "Concrete", "CONCRETE", or "concrete".
 
-*Want to master Regex? We recommend using [Regex101](https://regex101.com/) to test and learn new patterns.*
+*Want to master Regex? Check out the [RexEgg Quick Start Guide](https://www.rexegg.com/regex-quickstart.php) for a comprehensive cheat sheet, or use [Regex101](https://regex101.com/) if you want an interactive tool to test your patterns.*
 
 ---
 *Created by [Enzyme APD](https://www.weareenzyme.com/)*
