@@ -434,7 +434,7 @@ namespace RhinoUserTextDatabase.UI
             batchLayout.AddRow(new Panel { Height = 5 });
             
             batchLayout.BeginVertical();
-            batchLayout.AddRow("Target Col:", _editColumnDropDown);
+            batchLayout.AddRow("Target Key:", _editColumnDropDown);
             batchLayout.AddRow("Value:", overrideValueContainer);
             batchLayout.AddRow("", btnApplyOverride);
             batchLayout.EndVertical();
@@ -497,7 +497,7 @@ namespace RhinoUserTextDatabase.UI
                 var linkEmail = new LinkButton { Text = "digital@weareenzyme.com" };
                 linkEmail.Click += (s, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = "mailto:digital@weareenzyme.com", UseShellExecute = true });
                 
-                var lblVersion = new Label { Text = "v1.1.30 Beta", TextColor = Eto.Drawing.Colors.Gray };
+                var lblVersion = new Label { Text = "v1.1.31 Beta", TextColor = Eto.Drawing.Colors.Gray };
                 
                 var leftStack = new StackLayout { Orientation = Orientation.Vertical, Items = { logoView }, VerticalContentAlignment = VerticalAlignment.Center };
                 var rightStack = new StackLayout { 
@@ -1498,7 +1498,7 @@ namespace RhinoUserTextDatabase.UI
             var prevEdit = _editColumnDropDown?.SelectedKey;
             if (_editColumnDropDown != null) {
                 _editColumnDropDown.Items.Clear();
-                _editColumnDropDown.Items.Add("--- Select Column ---");
+                _editColumnDropDown.Items.Add("--- Select Key ---");
                 foreach (var c in visibleCols) _editColumnDropDown.Items.Add(c.Key);
                 var existingEdit = _editColumnDropDown.Items.FirstOrDefault(i => i.Text == prevEdit);
                 if (existingEdit != null) _editColumnDropDown.SelectedKey = existingEdit.Key;
