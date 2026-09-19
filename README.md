@@ -11,9 +11,9 @@
 ## 📖 WHY: Our Story & Light-BIM
 At Enzyme, we have spent years experimenting with and refining the concept of **"Light-BIM"**. 
 
-Our approach is heavily influenced by a 20-year legacy of working with Archicad, combined with the vision of our Grasshopper mentor, Ismael Sanz, and his obsession with data-driven design workflows and tools like Elefront. Through this lens, we have developed advanced workflows for masterplanning, architectural design, and the development of complex geometrical features. 
+Our approach is heavily influenced by a 20-year legacy of working with Archicad. Inspired by our Grasshopper mentor [Ismael Sanz](https://www.linkedin.com/in/ismasanz/) and our resident computational wizard Hendriko Teguh, and their shared obsession with data-driven design workflows powered by Elefront, we’ve developed workflows that rely heavily on the key-value pairs of UserText in Rhino. 
 
-The backbone of these workflows is the heavy use of key-value pairs—the UserText in Rhino. We leverage this data to drive computational workflows, automate geometry generation, and extract critical project data. Our core philosophy is simple: **Minimal input, maximum output.**
+Whether it is masterplanning, architectural design, or developing complex geometrical features, we leverage this data to enable computational workflows for geometry automation and data extraction. Our core philosophy is simple: **Minimal input, maximum output.**
 
 Because we routinely integrate our Rhino models with highly developed BIM models—exchanging data bi-directionally—we needed a tool that could handle this massive flow of information efficiently. Rhino's native properties panel simply wasn't built for this scale. 
 
