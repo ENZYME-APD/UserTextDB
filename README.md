@@ -11,7 +11,7 @@
 ## 📖 WHY: Our Story & Light-BIM
 At Enzyme, we have spent years experimenting with and refining the concept of **"Light-BIM"**. 
 
-Our approach is heavily influenced by a 20-year legacy of working with Archicad. Inspired by our Grasshopper mentor [Ismael Sanz](https://www.linkedin.com/in/ismasanz/) and our resident computational wizard Hendriko Teguh, and their shared obsession with data-driven design workflows powered by Elefront, we’ve developed workflows that rely heavily on the key-value pairs of UserText in Rhino. 
+Our approach is heavily influenced by a 20-year legacy of working with Archicad. Inspired by our Grasshopper mentor [Ismael Sanz](https://www.linkedin.com/in/ismasanz/) and our resident computational wizard [Hendriko Teguh](https://www.linkedin.com/in/hteguh/), and their shared obsession with data-driven design workflows powered by Elefront, we’ve developed workflows that rely heavily on the key-value pairs of UserText in Rhino. 
 
 Whether it is masterplanning, architectural design, or developing complex geometrical features, we leverage this data to enable computational workflows for geometry automation and data extraction. Our core philosophy is simple: **Minimal input, maximum output.**
 
@@ -85,10 +85,16 @@ Use `columnName:searchTerm` to restrict your search to a specific column.
 - *Example:* `mat:wood` searches for "wood" only in the Material column (the column name check is partial, so `mat:` matches `Material`).
 
 ### Regular Expressions (Regex Mode)
-Enable the `.*` toggle button next to the search bar to use pure Regular Expressions for extreme power-user querying.
-- `^Wall` : Starts with 'Wall'
-- `Floor|Roof` : Matches 'Floor' OR 'Roof'
-- `\d+` : Matches any number
+Enable the `.*` toggle button next to the search bar to bypass standard text search and use pure Regular Expressions. This unlocks extreme power-user querying, allowing you to match complex string patterns, specific naming conventions, and exact data formats.
+
+**Common BIM Regex Examples:**
+- `^Wall` : Finds items that *start exactly* with "Wall" (e.g., matches "Wall_Interior", but skips "CurtainWall").
+- `Floor|Roof` : The pipe `|` acts as an OR operator. Finds items containing either "Floor" OR "Roof".
+- `\d+` : Finds any cell containing numbers (e.g., "Level 1", "Phase 3").
+- `^Level [1-5]$` : Finds exact matches for "Level 1" through "Level 5", ignoring "Level 10".
+- `(?i)concrete` : Case-insensitive search. Finds "Concrete", "CONCRETE", or "concrete".
+
+*Want to master Regex? We recommend using [Regex101](https://regex101.com/) to test and learn new patterns.*
 
 ---
 *Created by [Enzyme APD](https://www.weareenzyme.com/)*
