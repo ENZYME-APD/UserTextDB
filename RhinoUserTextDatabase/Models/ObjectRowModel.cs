@@ -30,6 +30,8 @@ namespace RhinoUserTextDatabase.Models
 
         public string GetUserString(string key)
         {
+            if (key == "Name") return ObjectName;
+            if (key == "Type") return ObjectType;
             return _rhinoObject.Attributes.GetUserString(key) ?? string.Empty;
         }
 

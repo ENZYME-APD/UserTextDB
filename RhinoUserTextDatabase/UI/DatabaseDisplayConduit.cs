@@ -21,6 +21,49 @@ namespace RhinoUserTextDatabase.UI
             System.Drawing.Color.HotPink 
         };
         
+        private void DrawObjectRecursive(Rhino.DocObjects.RhinoObject rhObj, Rhino.Geometry.Transform xform, DisplayMaterial mat, System.Drawing.Color color, DisplayPipeline display)
+        {
+            if (rhObj == null || rhObj.Geometry == null) return;
+
+            if (rhObj is Rhino.DocObjects.InstanceObject instObj)
+            {
+                var newXform = xform * instObj.InstanceXform;
+                var def = instObj.InstanceDefinition;
+                if (def != null)
+                {
+                    foreach (var childObj in def.GetObjects())
+                    {
+                        DrawObjectRecursive(childObj, newXform, mat, color, display);
+                    }
+                }
+                return;
+            }
+
+            // Normal geometry
+            var meshes = rhObj.GetMeshes(Rhino.Geometry.MeshType.Render);
+            if (meshes != null && meshes.Length > 0)
+            {
+                foreach (var mesh in meshes)
+                {
+                    var m = mesh.DuplicateMesh();
+                    m.Transform(xform);
+                    display.DrawMeshShaded(m, mat);
+                }
+            }
+            else if (rhObj.Geometry is Rhino.Geometry.Curve curve)
+            {
+                var c = curve.DuplicateCurve();
+                c.Transform(xform);
+                display.DrawCurve(c, color, 3);
+            }
+            else if (rhObj.Geometry is Rhino.Geometry.Point pt)
+            {
+                var p = new Rhino.Geometry.Point3d(pt.Location);
+                p.Transform(xform);
+                display.DrawPoint(p, color);
+            }
+        }
+        
         protected override void PostDrawObjects(DrawEventArgs e)
         {
             if (string.IsNullOrEmpty(ActiveColumn) || TrackedObjects == null) return;
@@ -48,25 +91,9 @@ namespace RhinoUserTextDatabase.UI
                 var mat = _materials[color];
 
                 var rhObj = Rhino.RhinoDoc.ActiveDoc.Objects.FindId(obj.ObjectId);
-                if (rhObj != null && rhObj.Geometry != null)
+                if (rhObj != null)
                 {
-                    // Draw meshes for surface/brep/extrusion geometry
-                    var meshes = rhObj.GetMeshes(Rhino.Geometry.MeshType.Render);
-                    if (meshes != null && meshes.Length > 0)
-                    {
-                        foreach (var mesh in meshes)
-                        {
-                            e.Display.DrawMeshShaded(mesh, mat);
-                        }
-                    }
-                    else if (rhObj.Geometry is Rhino.Geometry.Curve curve)
-                    {
-                        e.Display.DrawCurve(curve, color, 3);
-                    }
-                    else if (rhObj.Geometry is Rhino.Geometry.Point pt)
-                    {
-                        e.Display.DrawPoint(pt.Location, color);
-                    }
+                    DrawObjectRecursive(rhObj, Rhino.Geometry.Transform.Identity, mat, color, e.Display);
                 }
             }
 

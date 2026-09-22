@@ -329,7 +329,7 @@ namespace RhinoUserTextDatabase.UI
             btnImport.Click += (s, e) => ImportFromCsv();
 
             _showSelectedOnlyCheckbox = new CheckBox { Text = "Show Selected", Checked = false };
-            _showVisibleOnlyCheckbox = new CheckBox { Text = "Show Visible", Checked = false };
+            _showVisibleOnlyCheckbox = new CheckBox { Text = "Show Visible", Checked = true };
             _showVisibleOnlyCheckbox.CheckedChanged += (s, e) => RefreshGrid();
             _showSelectedOnlyCheckbox.CheckedChanged += (s, e) => RefreshGrid();
             
@@ -497,7 +497,7 @@ namespace RhinoUserTextDatabase.UI
                 var linkEmail = new LinkButton { Text = "digital@weareenzyme.com" };
                 linkEmail.Click += (s, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = "mailto:digital@weareenzyme.com", UseShellExecute = true });
                 
-                var lblVersion = new Label { Text = "v1.1.31 Beta", TextColor = Eto.Drawing.Colors.Gray };
+                var lblVersion = new Label { Text = "v1.1.32 Beta", TextColor = Eto.Drawing.Colors.Gray };
                 
                 var leftStack = new StackLayout { Orientation = Orientation.Vertical, Items = { logoView }, VerticalContentAlignment = VerticalAlignment.Center };
                 var rightStack = new StackLayout { 
@@ -1526,6 +1526,8 @@ namespace RhinoUserTextDatabase.UI
             if (_auditColumnDropDown != null) {
                 _auditColumnDropDown.Items.Clear();
                 _auditColumnDropDown.Items.Add("None");
+                if (_showNameColumnCheckbox?.Checked == true) _auditColumnDropDown.Items.Add("Name");
+                if (_showTypeColumnCheckbox?.Checked == true) _auditColumnDropDown.Items.Add("Type");
                 foreach (var c in visibleCols) _auditColumnDropDown.Items.Add(c.Key);
                 var existingAudit = _auditColumnDropDown.Items.FirstOrDefault(i => i.Text == prevAudit);
                 if (existingAudit != null) _auditColumnDropDown.SelectedKey = existingAudit.Key;
