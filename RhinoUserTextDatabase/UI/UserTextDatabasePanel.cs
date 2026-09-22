@@ -378,34 +378,41 @@ namespace RhinoUserTextDatabase.UI
                 }
             };
             
-            btnSelectData.Click += (s, e) => 
+            void ExecuteSelection(bool add, bool remove)
             {
                 var key = _selectKeyDropDown.SelectedKey;
                 var val = _selectValueDropDown.SelectedKey;
-                if (!string.IsNullOrEmpty(key) && !string.IsNullOrEmpty(val)) 
+                if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(val)) return;
+
+                _isUpdatingSelection = true;
+                
+                if (!add && !remove) RhinoDoc.ActiveDoc?.Objects.UnselectAll();
+
+                foreach (var obj in _rawObjects)
                 {
-                    _isUpdatingSelection = true;
-                    bool add = Eto.Forms.Keyboard.Modifiers.HasFlag(Eto.Forms.Keys.Shift);
-                    bool remove = Eto.Forms.Keyboard.Modifiers.HasFlag(Eto.Forms.Keys.Control) || Eto.Forms.Keyboard.Modifiers.HasFlag(Eto.Forms.Keys.Application);
-                    bool intersect = Eto.Forms.Keyboard.Modifiers.HasFlag(Eto.Forms.Keys.Alt);
+                    bool match = obj.GetUserString(key) == val;
+                    if (!match) continue;
                     
-                    if (!add && !remove && !intersect) RhinoDoc.ActiveDoc?.Objects.UnselectAll();
-                        
-                    foreach (var obj in _rawObjects) 
-                    {
-                        bool match = obj.GetUserString(key) == val;
-                        var rhObj = RhinoDoc.ActiveDoc?.Objects.FindId(obj.ObjectId);
-                        if (rhObj == null) continue;
-                        
-                        if (intersect) { if (!match) rhObj.Select(false); }
-                        else if (remove) { if (match) rhObj.Select(false); }
-                        else { if (match) rhObj.Select(true, true); }
-                    }
-                    RhinoDoc.ActiveDoc?.Views.Redraw();
-                    _isUpdatingSelection = false;
-                    if (_showSelectedOnlyCheckbox.Checked == true) RefreshGrid();
+                    var rhObj = RhinoDoc.ActiveDoc?.Objects.FindId(obj.ObjectId);
+                    if (rhObj == null) continue;
+
+                    if (remove) RhinoDoc.ActiveDoc?.Objects.Select(obj.ObjectId, false, true);
+                    else RhinoDoc.ActiveDoc?.Objects.Select(obj.ObjectId, true, true);
                 }
-            };
+                
+                RhinoDoc.ActiveDoc?.Views.Redraw();
+                _isUpdatingSelection = false;
+                
+                if (_showSelectedOnlyCheckbox.Checked == true) 
+                {
+                    RefreshGrid();
+                }
+            }
+
+            btnSelectData.Click += (s, e) => ExecuteSelection(false, false);
+            btnAddSelection.Click += (s, e) => ExecuteSelection(true, false);
+            btnRemoveSelection.Click += (s, e) => ExecuteSelection(false, true);
+
 
             Control getSeparator() 
             {
@@ -521,7 +528,7 @@ namespace RhinoUserTextDatabase.UI
                 var linkEmail = new LinkButton { Text = "digital@weareenzyme.com" };
                 linkEmail.Click += (s, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = "mailto:digital@weareenzyme.com", UseShellExecute = true });
                 
-                var lblVersion = new Label { Text = "v1.1.38 Beta", TextColor = Eto.Drawing.Colors.Gray };
+                var lblVersion = new Label { Text = "v1.1.39 Beta", TextColor = Eto.Drawing.Colors.Gray };
                 
                 var leftStack = new StackLayout { Orientation = Orientation.Vertical, Items = { logoView }, VerticalContentAlignment = VerticalAlignment.Center };
                 var rightStack = new StackLayout { 
