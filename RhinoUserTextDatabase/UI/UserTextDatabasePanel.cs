@@ -373,7 +373,8 @@ namespace RhinoUserTextDatabase.UI
                 if (!string.IsNullOrEmpty(key)) 
                 {
                     var vals = _rawObjects.Select(o => o.GetUserString(key)).Where(v => !string.IsNullOrEmpty(v)).Distinct().OrderBy(v => v);
-                    foreach (var v in vals) _selectValueDropDown.Items.Add(v);
+                    _selectValueDropDown.Items.Add(new Eto.Forms.ListItem { Key = "", Text = "(Empty)" });
+                    foreach (var v in vals) _selectValueDropDown.Items.Add(new Eto.Forms.ListItem { Key = v, Text = v });
                     if (_selectValueDropDown.Items.Count > 0) _selectValueDropDown.SelectedIndex = 0;
                 }
             };
@@ -382,7 +383,7 @@ namespace RhinoUserTextDatabase.UI
             {
                 var key = _selectKeyDropDown.SelectedKey;
                 var val = _selectValueDropDown.SelectedKey;
-                if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(val)) return;
+                if (string.IsNullOrEmpty(key) || val == null) return;
 
                 _isUpdatingSelection = true;
                 
@@ -390,7 +391,7 @@ namespace RhinoUserTextDatabase.UI
 
                 foreach (var obj in _rawObjects)
                 {
-                    bool match = obj.GetUserString(key) == val;
+                    bool match = (obj.GetUserString(key) ?? "") == val;
                     if (!match) continue;
                     
                     var rhObj = RhinoDoc.ActiveDoc?.Objects.FindId(obj.ObjectId);
@@ -528,7 +529,7 @@ namespace RhinoUserTextDatabase.UI
                 var linkEmail = new LinkButton { Text = "digital@weareenzyme.com" };
                 linkEmail.Click += (s, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = "mailto:digital@weareenzyme.com", UseShellExecute = true });
                 
-                var lblVersion = new Label { Text = "v1.1.40 Beta", TextColor = Eto.Drawing.Colors.Gray };
+                var lblVersion = new Label { Text = "v1.1.41 Beta", TextColor = Eto.Drawing.Colors.Gray };
                 
                 var leftStack = new StackLayout { Orientation = Orientation.Vertical, Items = { logoView }, VerticalContentAlignment = VerticalAlignment.Center };
                 var rightStack = new StackLayout { 
