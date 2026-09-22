@@ -49,6 +49,7 @@ namespace RhinoUserTextDatabase.UI
         private CheckBox _showNameColumnCheckbox;
         private CheckBox _showTypeColumnCheckbox;
         private CheckBox _hideEmptyObjectsCheckbox;
+        private CheckBox _hideLockedCheckbox;
         private bool _isUpdatingSelection = false;
         private bool _isUpdatingDropdowns = false;
         private bool _isBulkUpdating = false;
@@ -333,8 +334,11 @@ namespace RhinoUserTextDatabase.UI
             _showVisibleOnlyCheckbox.CheckedChanged += (s, e) => RefreshGrid();
             _showSelectedOnlyCheckbox.CheckedChanged += (s, e) => RefreshGrid();
             
-            _hideEmptyObjectsCheckbox = new CheckBox { Text = "Hide empty obj.", Checked = false };
+            _hideEmptyObjectsCheckbox = new CheckBox { Text = "Hide Empty", Checked = false };
             _hideEmptyObjectsCheckbox.CheckedChanged += (s, e) => RefreshGrid();
+            
+            _hideLockedCheckbox = new CheckBox { Text = "Hide Locked", Checked = false };
+            _hideLockedCheckbox.CheckedChanged += (s, e) => RefreshGrid();
 
             _selectKeyDropDown = new DropDown();
             _selectValueDropDown = new DropDown();
@@ -400,7 +404,7 @@ namespace RhinoUserTextDatabase.UI
             viewLayout.BeginVertical();
             var filterStack = new StackLayout { Orientation = Orientation.Horizontal, Spacing = 5, Items = { new StackLayoutItem(_filterTextBox, true), _regexToggle } };
             viewLayout.AddRow("Filter:", filterStack);
-            var filterCheckboxesStack = new StackLayout { Orientation = Orientation.Horizontal, Spacing = 15, Items = { _showSelectedOnlyCheckbox, _showVisibleOnlyCheckbox, _hideEmptyObjectsCheckbox } };
+            var filterCheckboxesStack = new StackLayout { Orientation = Orientation.Horizontal, Spacing = 15, Items = { _showSelectedOnlyCheckbox, _showVisibleOnlyCheckbox, _hideEmptyObjectsCheckbox, _hideLockedCheckbox } };
             viewLayout.AddRow("", filterCheckboxesStack);
             viewLayout.EndVertical();
             viewLayout.AddRow(getSeparator());
@@ -497,7 +501,7 @@ namespace RhinoUserTextDatabase.UI
                 var linkEmail = new LinkButton { Text = "digital@weareenzyme.com" };
                 linkEmail.Click += (s, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = "mailto:digital@weareenzyme.com", UseShellExecute = true });
                 
-                var lblVersion = new Label { Text = "v1.1.32 Beta", TextColor = Eto.Drawing.Colors.Gray };
+                var lblVersion = new Label { Text = "v1.1.33 Beta", TextColor = Eto.Drawing.Colors.Gray };
                 
                 var leftStack = new StackLayout { Orientation = Orientation.Vertical, Items = { logoView }, VerticalContentAlignment = VerticalAlignment.Center };
                 var rightStack = new StackLayout { 
@@ -1231,6 +1235,16 @@ namespace RhinoUserTextDatabase.UI
 
             return true;
         }
+        private bool IsObjectLocked(ObjectRowModel o)
+        {
+            var rhObj = RhinoDoc.ActiveDoc?.Objects.FindId(o.ObjectId);
+            if (rhObj == null) return false;
+            if (rhObj.IsLocked) return true;
+            var layer = RhinoDoc.ActiveDoc?.Layers[rhObj.Attributes.LayerIndex];
+            if (layer != null && layer.IsLocked) return true;
+            return false;
+        }
+
         private bool IsObjectVisible(ObjectRowModel o)
         {
             var rhObj = RhinoDoc.ActiveDoc?.Objects.FindId(o.ObjectId);
@@ -1250,10 +1264,12 @@ namespace RhinoUserTextDatabase.UI
             
             // Filter raw objects
             bool hideEmpty = _hideEmptyObjectsCheckbox?.Checked ?? false;
+            bool hideLocked = _hideLockedCheckbox?.Checked ?? false;
             var filtered = _rawObjects.Where(o => 
                 MatchesFilter(o, _filterTextBox?.Text) &&
                 (!(_showSelectedOnlyCheckbox?.Checked ?? false) || (RhinoDoc.ActiveDoc?.Objects.FindId(o.ObjectId)?.IsSelected(false) > 0)) &&
                 (!(_showVisibleOnlyCheckbox?.Checked ?? false) || IsObjectVisible(o)) &&
+                (!hideLocked || !IsObjectLocked(o)) &&
                 (!hideEmpty || _columns.Any(c => !string.IsNullOrEmpty(o.GetUserString(c.Key))))
             ).ToList();
             
