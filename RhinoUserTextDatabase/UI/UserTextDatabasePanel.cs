@@ -337,7 +337,7 @@ namespace RhinoUserTextDatabase.UI
             _hideEmptyObjectsCheckbox = new CheckBox { Text = "Hide Empty", Checked = false };
             _hideEmptyObjectsCheckbox.CheckedChanged += (s, e) => RefreshGrid();
             
-            _hideLockedCheckbox = new CheckBox { Text = "Hide Locked", Checked = false };
+            _hideLockedCheckbox = new CheckBox { Text = "Hide Locked", Checked = true };
             _hideLockedCheckbox.CheckedChanged += (s, e) => RefreshGrid();
 
             _selectKeyDropDown = new DropDown();
@@ -501,7 +501,7 @@ namespace RhinoUserTextDatabase.UI
                 var linkEmail = new LinkButton { Text = "digital@weareenzyme.com" };
                 linkEmail.Click += (s, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = "mailto:digital@weareenzyme.com", UseShellExecute = true });
                 
-                var lblVersion = new Label { Text = "v1.1.33 Beta", TextColor = Eto.Drawing.Colors.Gray };
+                var lblVersion = new Label { Text = "v1.1.34 Beta", TextColor = Eto.Drawing.Colors.Gray };
                 
                 var leftStack = new StackLayout { Orientation = Orientation.Vertical, Items = { logoView }, VerticalContentAlignment = VerticalAlignment.Center };
                 var rightStack = new StackLayout { 
