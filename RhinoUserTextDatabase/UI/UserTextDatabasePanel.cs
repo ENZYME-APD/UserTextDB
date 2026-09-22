@@ -21,6 +21,7 @@ namespace RhinoUserTextDatabase.UI
         private Panel _gridContainer;
         private Label _statsLabel;
         private TreeGridItemCollection _dataStore;
+        private int _displayedObjectCount = 0;
         private int _lastEditedColumn = 2;
         private List<ColumnDefinition> _columns;
         private List<ObjectRowModel> _rawObjects;
@@ -529,7 +530,7 @@ namespace RhinoUserTextDatabase.UI
                 var linkEmail = new LinkButton { Text = "digital@weareenzyme.com" };
                 linkEmail.Click += (s, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = "mailto:digital@weareenzyme.com", UseShellExecute = true });
                 
-                var lblVersion = new Label { Text = "v1.1.41 Beta", TextColor = Eto.Drawing.Colors.Gray };
+                var lblVersion = new Label { Text = "v1.1.42 Beta", TextColor = Eto.Drawing.Colors.Gray };
                 
                 var leftStack = new StackLayout { Orientation = Orientation.Vertical, Items = { logoView }, VerticalContentAlignment = VerticalAlignment.Center };
                 var rightStack = new StackLayout { 
@@ -1024,6 +1025,9 @@ namespace RhinoUserTextDatabase.UI
                 if (_showSelectedOnlyCheckbox != null && _showSelectedOnlyCheckbox.Checked == true) _needsRefresh = true;
                 return;
             }
+            
+            Application.Instance.AsyncInvoke(() => UpdateStatsLabel());
+
             if (!_isUpdatingSelection && _showSelectedOnlyCheckbox != null && _showSelectedOnlyCheckbox.Checked == true)
             {
                 // Defer refresh to let Rhino finish its internal selection state updates
@@ -1334,16 +1338,39 @@ namespace RhinoUserTextDatabase.UI
             if (_grid != null) _grid.DataStore = _dataStore;
             if (_conduit != null && _conduit.Enabled) RhinoDoc.ActiveDoc?.Views.Redraw();
 
-            if (_statsLabel != null)
+            _displayedObjectCount = filtered.Count;
+            UpdateStatsLabel();
+        }
+
+        private void UpdateStatsLabel()
+        {
+            if (_statsLabel == null || _rawObjects == null) return;
+            
+            int total = _rawObjects.Count;
+            int displayed = _displayedObjectCount;
+            
+            int selected = 0;
+            if (Rhino.RhinoDoc.ActiveDoc != null)
             {
-                int visibleCols = _columns.Count(c => c.IsVisible) + (_showNameColumnCheckbox?.Checked == true ? 1 : 0) + (_showTypeColumnCheckbox?.Checked == true ? 1 : 0);
-                int groups = activeGroupKeys != null && activeGroupKeys.Count > 0 ? _dataStore.Count : 0;
-                
-                var statsText = $"Showing {filtered.Count:N0} / {_rawObjects.Count:N0} objects   •   {visibleCols} columns displayed";
-                if (groups > 0) statsText += $"   •   {groups:N0} groups";
-                
-                _statsLabel.Text = statsText;
+                selected = System.Linq.Enumerable.Count(Rhino.RhinoDoc.ActiveDoc.Objects.GetSelectedObjects(false, false));
             }
+            
+            string searchText = _filterTextBox?.Text ?? "";
+            
+            string primaryText = string.IsNullOrWhiteSpace(searchText) 
+                ? $"Showing {displayed:N0} / {total:N0} objects" 
+                : $"Search: {displayed:N0} matches found";
+                
+            int visibleCols = _columns.Count(c => c.IsVisible) + (_showNameColumnCheckbox?.Checked == true ? 1 : 0) + (_showTypeColumnCheckbox?.Checked == true ? 1 : 0);
+            int groupCount = _dataStore != null ? _dataStore.OfType<DatabaseTreeItem>().Count(i => i.IsGroup) : 0;
+            
+            var stats = new System.Collections.Generic.List<string>();
+            stats.Add(primaryText);
+            if (selected > 0) stats.Add($"{selected:N0} Selected");
+            stats.Add($"{visibleCols} columns");
+            if (groupCount > 0) stats.Add($"{groupCount:N0} groups");
+            
+            _statsLabel.Text = string.Join("   •   ", stats);
         }
 
         private void OnGridKeyDown(object? sender, KeyEventArgs e)
@@ -1393,6 +1420,7 @@ namespace RhinoUserTextDatabase.UI
             
             RhinoDoc.ActiveDoc.Views.Redraw();
             _isUpdatingSelection = false;
+            UpdateStatsLabel();
         }
 
         private void SelectGroupChildren(DatabaseTreeItem group)
