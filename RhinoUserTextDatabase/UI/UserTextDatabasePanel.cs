@@ -361,7 +361,9 @@ namespace RhinoUserTextDatabase.UI
             _selectValueDropDown = new DropDown();
             _syncSelectionCheckbox = new CheckBox { Text = "Select from Grid", Checked = true };
             
-            var btnSelectData = new Button { Text = "Select Matches" };
+            var btnSelectData = new Button { Text = "Select" };
+            var btnAddSelection = new Button { Text = "+ Add" };
+            var btnRemoveSelection = new Button { Text = "- Remove" };
 
             _selectKeyDropDown.SelectedIndexChanged += (s, e) => 
             {
@@ -428,7 +430,8 @@ namespace RhinoUserTextDatabase.UI
             viewLayout.BeginVertical();
             viewLayout.AddRow("Select By:", _selectKeyDropDown);
             viewLayout.AddRow("Value:", _selectValueDropDown);
-            viewLayout.AddRow("", btnSelectData);
+            var selectButtonStack = new StackLayout { Orientation = Orientation.Horizontal, Spacing = 5, Items = { new StackLayoutItem(btnSelectData, true), new StackLayoutItem(btnAddSelection, true), new StackLayoutItem(btnRemoveSelection, true) } };
+            viewLayout.AddRow("", selectButtonStack);
             viewLayout.AddRow("", _syncSelectionCheckbox);
             viewLayout.EndVertical();
             viewLayout.AddRow(getSeparator());
@@ -518,7 +521,7 @@ namespace RhinoUserTextDatabase.UI
                 var linkEmail = new LinkButton { Text = "digital@weareenzyme.com" };
                 linkEmail.Click += (s, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = "mailto:digital@weareenzyme.com", UseShellExecute = true });
                 
-                var lblVersion = new Label { Text = "v1.1.36 Beta", TextColor = Eto.Drawing.Colors.Gray };
+                var lblVersion = new Label { Text = "v1.1.37 Beta", TextColor = Eto.Drawing.Colors.Gray };
                 
                 var leftStack = new StackLayout { Orientation = Orientation.Vertical, Items = { logoView }, VerticalContentAlignment = VerticalAlignment.Center };
                 var rightStack = new StackLayout { 
