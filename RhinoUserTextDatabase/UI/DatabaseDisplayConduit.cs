@@ -35,6 +35,30 @@ namespace RhinoUserTextDatabase.UI
             System.Drawing.Color.HotPink 
         };
         
+        protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e)
+        {
+            if (string.IsNullOrEmpty(ActiveColumn) || TrackedObjects == null) return;
+            
+            Rhino.Geometry.BoundingBox bbox = Rhino.Geometry.BoundingBox.Empty;
+            foreach (var obj in TrackedObjects)
+            {
+                var rhObj = Rhino.RhinoDoc.ActiveDoc.Objects.FindId(obj.ObjectId);
+                if (rhObj != null && rhObj.Geometry != null)
+                {
+                    bbox.Union(rhObj.Geometry.GetBoundingBox(true));
+                }
+            }
+            if (bbox.IsValid)
+            {
+                e.IncludeBoundingBox(bbox);
+            }
+        }
+
+        protected override void CalculateBoundingBoxZoomExtents(CalculateBoundingBoxEventArgs e)
+        {
+            this.CalculateBoundingBox(e);
+        }
+
         protected override void ObjectCulling(CullObjectEventArgs e)
         {
             if (string.IsNullOrEmpty(ActiveColumn) || TrackedObjects == null) return;
