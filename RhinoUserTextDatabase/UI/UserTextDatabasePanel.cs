@@ -40,6 +40,7 @@ namespace RhinoUserTextDatabase.UI
         private DropDown _auditColumnDropDown;
 
         private TextBox _filterTextBox;
+        private Eto.Forms.UITimer _searchTimer;
         private ToggleButton _regexToggle;
         private CheckBox _showSelectedOnlyCheckbox;
         private CheckBox _showVisibleOnlyCheckbox;
@@ -327,8 +328,19 @@ namespace RhinoUserTextDatabase.UI
                 }
             };
 
+            _searchTimer = new Eto.Forms.UITimer { Interval = 0.4 };
+            _searchTimer.Elapsed += (s, e) => 
+            {
+                _searchTimer.Stop();
+                RefreshGrid();
+            };
+
             _filterTextBox = new TextBox { PlaceholderText = "Search (e.g. timber OR steel, -phase 1, mat:wood)..." };
-            _filterTextBox.TextChanged += (s, e) => RefreshGrid();
+            _filterTextBox.TextChanged += (s, e) => 
+            {
+                _searchTimer.Stop();
+                _searchTimer.Start();
+            };
             
             _regexToggle = new ToggleButton { Text = ".*", ToolTip = "Enable Regular Expressions (Regex mode)" };
             _regexToggle.CheckedChanged += (s, e) => RefreshGrid();
@@ -530,7 +542,7 @@ namespace RhinoUserTextDatabase.UI
                 var linkEmail = new LinkButton { Text = "digital@weareenzyme.com" };
                 linkEmail.Click += (s, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = "mailto:digital@weareenzyme.com", UseShellExecute = true });
                 
-                var lblVersion = new Label { Text = "v1.1.42 Beta", TextColor = Eto.Drawing.Colors.Gray };
+                var lblVersion = new Label { Text = "v1.1.43 Beta", TextColor = Eto.Drawing.Colors.Gray };
                 
                 var leftStack = new StackLayout { Orientation = Orientation.Vertical, Items = { logoView }, VerticalContentAlignment = VerticalAlignment.Center };
                 var rightStack = new StackLayout { 
