@@ -35,20 +35,25 @@ That is why we decided to design our own Rhino plugin: to multiply the usability
 * **Excel-Style Editing:** A seamless tabular interface for all User Text Keys.
 * **Keyboard Navigation:** Fully optimized for keyboard users—arrow keys to move, `Enter` to open an edit, `Enter` to close.
 * **Custom Layouts:** Reorder, hide, and add columns exactly how you want to see them.
+* **Smart Visibility Filtering:** Quick toggles to hide empty rows, or filter out hidden/locked geometry. By default, the grid only shows visible, unlocked objects (respecting layer states) to keep your workspace relevant.
 
 ### 🧠 2. Smart Automation & Batching
 * **Auto-Populating Dropdowns:** Turn any column into a dropdown. The plugin automatically scans your entire Rhino file, finds every unique value used in that column, and builds your dropdown options for you.
 * **Batch Editing:** Apply uniform data across massive selections instantly.
 
-### 🗂 3. View States
+### 🎨 3. 3D Audit Mode
+* **Live Color-Coding:** Select any metadata column (or Object Name/Type) to instantly color-code your entire Rhino viewport based on the data values.
+* **Deep Block Support:** The custom display conduit is fully block-aware, recursively diving into nested instance definitions to accurately color inner geometry.
+
+### 🗂 4. View States
 * **What are States?** View States allow you to save the exact configuration of your Grid Settings—which columns are visible, their order, and what data you are focusing on—into a named profile.
 * **Why are they useful?** When working on complex BIM models, you often need to switch contexts (e.g., viewing 'Structural' data vs 'Cost Estimation' data vs 'Phasing'). Instead of manually checking and unchecking 20 columns every time you change tasks, simply load a saved state to instantly snap your workspace into the exact column layout you need.
 
-### 🔄 4. Excel & CSV Interoperability
+### 🔄 5. Excel & CSV Interoperability
 * Export your entire Rhino model's metadata to a CSV with one click.
 * Share the CSV with a project manager, edit it in Excel, and import it back. The plugin reads the changes and injects the new data straight into your Rhino geometry.
 
-### ⚙️ 5. Sleek, Native Integration
+### ⚙️ 6. Sleek, Native Integration
 * Switchable horizontal/vertical layouts to dock perfectly wherever you like in your Rhino workspace.
 * Clean, minimalistic UI built on Eto.Forms.
 
