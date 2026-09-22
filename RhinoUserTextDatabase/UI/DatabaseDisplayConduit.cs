@@ -7,7 +7,21 @@ namespace RhinoUserTextDatabase.UI
     public class DatabaseDisplayConduit : DisplayConduit
     {
         public string ActiveColumn { get; set; } = "";
-        public List<ObjectRowModel> TrackedObjects { get; set; } = new List<ObjectRowModel>();
+        
+        private List<ObjectRowModel> _trackedObjects = new List<ObjectRowModel>();
+        public List<ObjectRowModel> TrackedObjects 
+        { 
+            get => _trackedObjects; 
+            set 
+            { 
+                _trackedObjects = value; 
+                _trackedIds.Clear();
+                if (_trackedObjects != null) {
+                    foreach(var o in _trackedObjects) _trackedIds.Add(o.ObjectId);
+                }
+            } 
+        }
+        private HashSet<System.Guid> _trackedIds = new HashSet<System.Guid>();
         
         private Dictionary<string, System.Drawing.Color> _colorMap = new Dictionary<string, System.Drawing.Color>();
         private Dictionary<System.Drawing.Color, DisplayMaterial> _materials = new Dictionary<System.Drawing.Color, DisplayMaterial>();
@@ -21,6 +35,15 @@ namespace RhinoUserTextDatabase.UI
             System.Drawing.Color.HotPink 
         };
         
+        protected override void ObjectCulling(CullObjectEventArgs e)
+        {
+            if (string.IsNullOrEmpty(ActiveColumn) || TrackedObjects == null) return;
+            if (_trackedIds.Contains(e.RhinoObject.Id))
+            {
+                e.CullObject = true;
+            }
+        }
+
         private void DrawObjectRecursive(Rhino.DocObjects.RhinoObject rhObj, Rhino.Geometry.Transform xform, DisplayMaterial mat, System.Drawing.Color color, DisplayPipeline display)
         {
             if (rhObj == null || rhObj.Geometry == null) return;
@@ -75,18 +98,24 @@ namespace RhinoUserTextDatabase.UI
             foreach (var obj in TrackedObjects)
             {
                 var val = obj.GetUserString(ActiveColumn);
-                if (string.IsNullOrEmpty(val)) continue;
+                System.Drawing.Color color;
                 
-                if (!_colorMap.ContainsKey(val))
+                if (string.IsNullOrEmpty(val))
                 {
-                    _colorMap[val] = _palette[_colorMap.Count % _palette.Length];
+                    color = System.Drawing.Color.FromArgb(40, 40, 40); // Dark Gray for empty data
+                }
+                else
+                {
+                    if (!_colorMap.ContainsKey(val))
+                    {
+                        _colorMap[val] = _palette[_colorMap.Count % _palette.Length];
+                    }
+                    color = _colorMap[val];
                 }
                 
-                var color = _colorMap[val];
                 if (!_materials.ContainsKey(color))
                 {
-                    // Create a material with slight transparency so you can still read the object form easily
-                    _materials[color] = new DisplayMaterial(color, 1.0 - 0.7); // 30% transparency
+                    _materials[color] = new DisplayMaterial(color, 0.0); // Opaque
                 }
                 var mat = _materials[color];
 

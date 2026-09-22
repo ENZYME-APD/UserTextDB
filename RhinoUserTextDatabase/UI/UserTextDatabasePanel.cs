@@ -55,6 +55,7 @@ namespace RhinoUserTextDatabase.UI
         private bool _isBulkUpdating = false;
         private bool _isPanelVisible = true;
         private bool _needsRefresh = false;
+        private Rhino.Display.DisplayModeDescription _savedDisplayMode;
         public UserTextDatabasePanel()
         {
             this.UseRhinoStyle();
@@ -91,14 +92,30 @@ namespace RhinoUserTextDatabase.UI
             _auditColumnDropDown.SelectedIndexChanged += (s, e) =>
             {
                 if (_isUpdatingDropdowns) return;
+                
+                var activeView = RhinoDoc.ActiveDoc?.Views.ActiveView;
+                
                 if (_auditColumnDropDown.SelectedIndex > 0)
                 {
                     _conduit.Enabled = true;
                     _conduit.ActiveColumn = _auditColumnDropDown.SelectedKey ?? "";
+                    
+                    if (activeView != null && _savedDisplayMode == null)
+                    {
+                        _savedDisplayMode = activeView.ActiveViewport.DisplayMode;
+                        var wireframe = Rhino.Display.DisplayModeDescription.GetDisplayModes().FirstOrDefault(m => m.EnglishName == "Wireframe");
+                        if (wireframe != null) activeView.ActiveViewport.DisplayMode = wireframe;
+                    }
                 }
                 else
                 {
                     _conduit.Enabled = false;
+                    
+                    if (activeView != null && _savedDisplayMode != null)
+                    {
+                        activeView.ActiveViewport.DisplayMode = _savedDisplayMode;
+                        _savedDisplayMode = null;
+                    }
                 }
                 RhinoDoc.ActiveDoc?.Views.Redraw();
             };
@@ -501,7 +518,7 @@ namespace RhinoUserTextDatabase.UI
                 var linkEmail = new LinkButton { Text = "digital@weareenzyme.com" };
                 linkEmail.Click += (s, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = "mailto:digital@weareenzyme.com", UseShellExecute = true });
                 
-                var lblVersion = new Label { Text = "v1.1.34 Beta", TextColor = Eto.Drawing.Colors.Gray };
+                var lblVersion = new Label { Text = "v1.1.35 Beta", TextColor = Eto.Drawing.Colors.Gray };
                 
                 var leftStack = new StackLayout { Orientation = Orientation.Vertical, Items = { logoView }, VerticalContentAlignment = VerticalAlignment.Center };
                 var rightStack = new StackLayout { 
@@ -1601,6 +1618,13 @@ namespace RhinoUserTextDatabase.UI
             RhinoDoc.SelectObjects -= OnSelectionChanged;
             RhinoDoc.DeselectObjects -= OnSelectionChanged;
             _conduit.Enabled = false;
+            
+            var activeView = RhinoDoc.ActiveDoc?.Views.ActiveView;
+            if (activeView != null && _savedDisplayMode != null)
+            {
+                activeView.ActiveViewport.DisplayMode = _savedDisplayMode;
+                _savedDisplayMode = null;
+            }
         }
     }
 }
