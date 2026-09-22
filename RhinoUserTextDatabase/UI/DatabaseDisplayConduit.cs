@@ -68,7 +68,7 @@ namespace RhinoUserTextDatabase.UI
             }
         }
 
-        private void DrawObjectRecursive(Rhino.DocObjects.RhinoObject rhObj, Rhino.Geometry.Transform xform, DisplayMaterial mat, System.Drawing.Color color, DisplayPipeline display)
+        private void DrawObjectRecursive(Rhino.DocObjects.RhinoObject rhObj, Rhino.Geometry.Transform xform, DisplayMaterial mat, System.Drawing.Color color, DisplayPipeline display, bool isSelected)
         {
             if (rhObj == null || rhObj.Geometry == null) return;
 
@@ -80,7 +80,7 @@ namespace RhinoUserTextDatabase.UI
                 {
                     foreach (var childObj in def.GetObjects())
                     {
-                        DrawObjectRecursive(childObj, newXform, mat, color, display);
+                        DrawObjectRecursive(childObj, newXform, mat, color, display, isSelected);
                     }
                 }
                 return;
@@ -95,6 +95,10 @@ namespace RhinoUserTextDatabase.UI
                     var m = mesh.DuplicateMesh();
                     m.Transform(xform);
                     display.DrawMeshShaded(m, mat);
+                    if (isSelected)
+                    {
+                        display.DrawMeshWires(m, Rhino.ApplicationSettings.AppearanceSettings.SelectedObjectColor, 2);
+                    }
                 }
             }
             else if (rhObj.Geometry is Rhino.Geometry.Curve curve)
@@ -102,12 +106,20 @@ namespace RhinoUserTextDatabase.UI
                 var c = curve.DuplicateCurve();
                 c.Transform(xform);
                 display.DrawCurve(c, color, 3);
+                if (isSelected)
+                {
+                    display.DrawCurve(c, Rhino.ApplicationSettings.AppearanceSettings.SelectedObjectColor, 4);
+                }
             }
             else if (rhObj.Geometry is Rhino.Geometry.Point pt)
             {
                 var p = new Rhino.Geometry.Point3d(pt.Location);
                 p.Transform(xform);
                 display.DrawPoint(p, color);
+                if (isSelected)
+                {
+                    display.DrawPoint(p, Rhino.Display.PointStyle.ControlPoint, 5, Rhino.ApplicationSettings.AppearanceSettings.SelectedObjectColor);
+                }
             }
         }
         
@@ -146,7 +158,8 @@ namespace RhinoUserTextDatabase.UI
                 var rhObj = Rhino.RhinoDoc.ActiveDoc.Objects.FindId(obj.ObjectId);
                 if (rhObj != null)
                 {
-                    DrawObjectRecursive(rhObj, Rhino.Geometry.Transform.Identity, mat, color, e.Display);
+                    bool isSelected = rhObj.IsSelected(false) > 0;
+                    DrawObjectRecursive(rhObj, Rhino.Geometry.Transform.Identity, mat, color, e.Display, isSelected);
                 }
             }
 
