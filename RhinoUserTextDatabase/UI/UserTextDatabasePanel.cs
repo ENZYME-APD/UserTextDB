@@ -328,7 +328,7 @@ namespace RhinoUserTextDatabase.UI
                 }
             };
 
-            _searchTimer = new Eto.Forms.UITimer { Interval = 0.4 };
+            _searchTimer = new Eto.Forms.UITimer { Interval = 1.0 };
             _searchTimer.Elapsed += (s, e) => 
             {
                 _searchTimer.Stop();
@@ -542,7 +542,7 @@ namespace RhinoUserTextDatabase.UI
                 var linkEmail = new LinkButton { Text = "digital@weareenzyme.com" };
                 linkEmail.Click += (s, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = "mailto:digital@weareenzyme.com", UseShellExecute = true });
                 
-                var lblVersion = new Label { Text = "v1.1.43 Beta", TextColor = Eto.Drawing.Colors.Gray };
+                var lblVersion = new Label { Text = "v1.1.44 Beta", TextColor = Eto.Drawing.Colors.Gray };
                 
                 var leftStack = new StackLayout { Orientation = Orientation.Vertical, Items = { logoView }, VerticalContentAlignment = VerticalAlignment.Center };
                 var rightStack = new StackLayout { 
