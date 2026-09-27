@@ -1,6 +1,16 @@
 name: RhinoUserTextDatabase
-version: 1.1.44-beta
+version: 1.1.45-beta
 authors:
-- jb
-description: Excel-style database management for Rhino User Text.
-keywords: []
+- Enzyme APD
+- Jorge Beneitez
+description: >
+  UserText DB is a lightning-fast spreadsheet interface for managing Rhino User Text attributes.
+  Replace Rhino's native single-object properties panel with an interactive, Excel-style grid that makes handling metadata, BIM information, and model data effortless.
+  
+  Features include a Live Data Grid, 3D Viewport Auditing, Batch Editing, and Bi-Directional CSV syncing.
+
+
+  Full documentation & tutorials: https://github.com/ENZYME-APD/UserTextDB-Public
+url: https://github.com/ENZYME-APD/UserTextDB-Public
+icon: icon.png
+keywords: [bim, metadata, usertext, database, excel, attribute, enzyme]
