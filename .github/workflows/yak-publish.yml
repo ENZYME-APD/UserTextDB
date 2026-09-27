@@ -32,4 +32,5 @@ jobs:
           YAK_TOKEN: ${{ secrets.YAK_TOKEN }}
         run: |
           cd RhinoUserTextDatabase/bin/Release/net7.0
-          ..\..\..\..\yak.exe push *.yak
+          $yakFile = Get-ChildItem -Filter *.yak | Select-Object -ExpandProperty Name
+          ..\..\..\..\yak.exe push $yakFile
