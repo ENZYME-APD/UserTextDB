@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <TargetExt>.rhp</TargetExt>
     <GenerateYakPackage>true</GenerateYakPackage>
-    <Version>1.0.3</Version>
+    <Version>1.1.44</Version>
     <Title>User Text Database</Title>
     <Description>Excel-style database management for Rhino User Text.</Description>
     <Authors>jb</Authors>
@@ -20,6 +20,12 @@
   <ItemGroup>
     <EmbeddedResource Include="icon.ico" />
     <EmbeddedResource Include="Resources\logo.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="manifest.yml">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
 
 </Project>

@@ -1,0 +1,6 @@
+name: RhinoUserTextDatabase
+version: 1.1.44-beta
+authors:
+- jb
+description: Excel-style database management for Rhino User Text.
+keywords: []
