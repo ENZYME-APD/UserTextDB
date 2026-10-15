@@ -997,7 +997,7 @@ namespace RhinoUserTextDatabase.UI
                 (_groupDropdown1?.SelectedKey == key) || (_groupDropdown2?.SelectedKey == key) || (_groupDropdown3?.SelectedKey == key);
 
             if (structural) RefreshGrid();
-            else _grid?.ReloadData();
+            else ReloadKeepingSelection();
 
             if (_conduit != null && _conduit.Enabled) Doc?.Views.Redraw();
         }
@@ -1325,6 +1325,7 @@ namespace RhinoUserTextDatabase.UI
 
         private const string NameKey = "Name";
         private string? _lastEditKey;
+        private bool _lastEditNeedsReload;
 
         /// <summary>
         /// Writes one edited cell. The edit is applied to the edited row (or every object in an edited
@@ -1366,17 +1367,54 @@ namespace RhinoUserTextDatabase.UI
             int changed = key == NameKey
                 ? _store.SetName(targets, newValue, "UserTextDB: Rename objects")
                 : _store.SetValue(targets, key, newValue, $"UserTextDB: Set '{key}'");
-            if (changed > 0) _lastEditKey = key;
+            if (changed > 0)
+            {
+                _lastEditKey = key;
+                // The edited cell already shows its new value. Other rows only need repainting when
+                // the edit reached beyond this row (multi-selection, Rhino selection, a group row),
+                // or when group rows above it may now show a different value or *VARIES*.
+                var ownRows = new List<ObjectRowModel>();
+                item.CollectRows(ownRows);
+                _lastEditNeedsReload = item.IsGroup || targets.Distinct().Count() > ownRows.Count || HasActiveGrouping();
+            }
         }
 
         private void OnCellEdited(object? sender, GridViewCellEventArgs e)
         {
             _lastEditedColumn = e.Column;
             var key = _lastEditKey;
+            bool needsReload = _lastEditNeedsReload;
             _lastEditKey = null;
+            _lastEditNeedsReload = false;
             if (key == null) return;
-            // Deferred so the grid has finished its own edit cycle before it is reloaded.
-            Application.Instance.AsyncInvoke(() => AfterValuesChanged(key));
+
+            if (_conduit != null && _conduit.Enabled) Doc?.Views.Redraw();
+            // A single-cell edit needs no reload: reloading clears the grid selection, which breaks
+            // the Enter (edit) -> Enter (commit) -> arrows -> Enter keyboard workflow.
+            if (!needsReload) return;
+            // Deferred so the grid has finished its own edit cycle first.
+            Application.Instance.AsyncInvoke(ReloadKeepingSelection);
+        }
+
+        private bool HasActiveGrouping() =>
+            (_groupDropdown1?.SelectedIndex ?? 0) > 0 || (_groupDropdown2?.SelectedIndex ?? 0) > 0 || (_groupDropdown3?.SelectedIndex ?? 0) > 0;
+
+        /// <summary>Repaints all rows, then restores the selected rows and keyboard focus.</summary>
+        private void ReloadKeepingSelection()
+        {
+            var grid = _grid;
+            if (grid == null) return;
+            var selectedRows = grid.SelectedRows.ToList();
+
+            grid.ReloadData();
+
+            _isUpdatingSelection = true;
+            try
+            {
+                foreach (var row in selectedRows) grid.SelectRow(row);
+            }
+            finally { _isUpdatingSelection = false; }
+            grid.Focus();
         }
 
         // ---------- Filtering ----------
