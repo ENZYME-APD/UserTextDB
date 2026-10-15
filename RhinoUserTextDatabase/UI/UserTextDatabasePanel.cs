@@ -24,7 +24,18 @@ namespace RhinoUserTextDatabase.UI
         private int _displayedObjectCount = 0;
         private int _lastEditedColumn = 2;
         private List<ColumnDefinition> _columns;
-        private List<ObjectRowModel> _rawObjects;
+        private readonly UserTextStore _store = new UserTextStore();
+        private IReadOnlyList<ObjectRowModel> _rawObjects => _store.Rows;
+        private RhinoDoc? Doc => _store.Doc;
+
+        // Document events are queued here and processed once when Rhino goes idle, so a command
+        // that adds or changes thousands of objects triggers one grid refresh instead of thousands.
+        private readonly HashSet<Guid> _dirtyIds = new HashSet<Guid>();
+        private bool _pendingReload = false;
+        private bool _pendingGridRefresh = false;
+        private bool _idleScheduled = false;
+        private bool _statsScheduled = false;
+        private bool _subscribed = false;
         private DropDown _groupDropdown1;
         private DropDown _groupDropdown2;
         private DropDown _groupDropdown3;
@@ -56,20 +67,14 @@ namespace RhinoUserTextDatabase.UI
         private bool _isUpdatingDropdowns = false;
         private bool _isBulkUpdating = false;
         private bool _isPanelVisible = true;
-        private bool _needsRefresh = false;
         private Rhino.Display.DisplayModeDescription _savedDisplayMode;
         public UserTextDatabasePanel()
         {
             this.UseRhinoStyle();
 
-            _rawObjects = new List<ObjectRowModel>();
             _dataStore = new TreeGridItemCollection();
-            _columns = new List<ColumnDefinition>
-            {
-                new ColumnDefinition { Key = "Status", IsDropdown = true, Options = new List<string> { "", "Approved", "Pending", "Rejected" } },
-                new ColumnDefinition { Key = "Material", IsDropdown = false },
-                new ColumnDefinition { Key = "Phase", IsDropdown = false }
-            };
+            // No hardcoded default columns: they were being written into every document's schema.
+            _columns = new List<ColumnDefinition>();
             
             _groupDropdown1 = new DropDown();
             _groupDropdown2 = new DropDown();
@@ -95,17 +100,20 @@ namespace RhinoUserTextDatabase.UI
             {
                 if (_isUpdatingDropdowns) return;
                 
-                var activeView = RhinoDoc.ActiveDoc?.Views.ActiveView;
-                
+                var activeView = Doc?.Views.ActiveView;
+
                 if (_auditColumnDropDown.SelectedIndex > 0)
                 {
-                    _conduit.Enabled = true;
+                    _conduit.Doc = Doc;
                     _conduit.ActiveColumn = _auditColumnDropDown.SelectedKey ?? "";
-                    
+                    _conduit.Invalidate();
+                    _conduit.Enabled = true;
+
                     if (activeView != null && _savedDisplayMode == null)
                     {
                         _savedDisplayMode = activeView.ActiveViewport.DisplayMode;
-                        var wireframe = Rhino.Display.DisplayModeDescription.GetDisplayModes().FirstOrDefault(m => m.EnglishName == "Wireframe");
+                        // Look up by Id, not by English name, so it also works in localized Rhino.
+                        var wireframe = Rhino.Display.DisplayModeDescription.GetDisplayMode(Rhino.Display.DisplayModeDescription.WireframeId);
                         if (wireframe != null) activeView.ActiveViewport.DisplayMode = wireframe;
                     }
                 }
@@ -119,11 +127,11 @@ namespace RhinoUserTextDatabase.UI
                         _savedDisplayMode = null;
                     }
                 }
-                RhinoDoc.ActiveDoc?.Views.Redraw();
+                Doc?.Views.Redraw();
             };
 
 
-            Control currentOverrideInput = null;
+            Control? currentOverrideInput = null;
             
             _editColumnDropDown.SelectedIndexChanged += (s, e) =>
             {
@@ -171,28 +179,25 @@ namespace RhinoUserTextDatabase.UI
                 if (currentOverrideInput is DropDown dd) val = dd.SelectedKey ?? "";
                 if (currentOverrideInput is TextBox tb) val = tb.Text;
                 
-                var gridSelectedRows = _grid?.SelectedItems.OfType<DatabaseTreeItem>()
-                                           .Where(i => !i.IsGroup && i.RowModel != null)
-                                           .Select(i => i.RowModel.ObjectId).ToList() ?? new List<Guid>();
-                
-                var rhSelected = RhinoDoc.ActiveDoc?.Objects.GetSelectedObjects(false, false)
-                                         .Select(o => o.Id).ToList() ?? new List<Guid>();
-                
-                var targets = rhSelected.Count > 0 ? rhSelected : gridSelectedRows;
-                
+                var targets = new List<ObjectRowModel>();
+                foreach (var id in GetRhinoSelectedIds())
+                {
+                    var row = _store.Find(id);
+                    if (row != null) targets.Add(row);
+                }
+                if (targets.Count == 0 && _grid != null)
+                {
+                    foreach (var item in _grid.SelectedItems.OfType<DatabaseTreeItem>()) item.CollectRows(targets);
+                }
+
                 if (targets.Count == 0)
                 {
                     Eto.Forms.MessageBox.Show("No objects selected in Grid or Rhino!");
                     return;
                 }
-                
-                foreach (var id in targets)
-                {
-                    var row = _rawObjects.FirstOrDefault(r => r.ObjectId == id);
-                    if (row != null) row.SetUserString(colKey, val);
-                }
-                
-                if (_gridContainer.Content is TreeGridView grid) grid.ReloadData();
+
+                _store.SetValue(targets, colKey, val, $"UserTextDB: Set '{colKey}'");
+                AfterValuesChanged(colKey);
             };
 
             
@@ -217,21 +222,47 @@ namespace RhinoUserTextDatabase.UI
             );
             _settingsGrid.Columns.Add(new GridColumn { HeaderText = "Options (comma sep)", Editable = true, DataCell = new TextBoxCell { Binding = optionsBinding } });
 
-            string oldKey = null;
+            string? oldKey = null;
             _settingsGrid.CellEditing += (s, e) => {
                 if (e.Column == 1) { oldKey = ((ColumnDefinition)e.Item).Key; }
             };
-            
+
             _settingsGrid.CellEdited += (s, e) => {
                 var colDef = (ColumnDefinition)e.Item;
-                
-                // Deep Rename logic
-                if (e.Column == 1 && oldKey != null && oldKey != colDef.Key) {
-                    foreach (var obj in _rawObjects) {
-                        string val = obj.GetUserString(oldKey);
-                        if (val != null) {
-                            obj.SetUserString(colDef.Key, val);
-                            obj.SetUserString(oldKey, null);
+
+                // Rename: only objects that actually have the old key are touched, and an object that
+                // already holds a different value under the new key is never overwritten.
+                if (e.Column == 1 && oldKey != null)
+                {
+                    var renameFrom = oldKey;
+                    oldKey = null;
+                    colDef.Key = (colDef.Key ?? "").Trim();
+                    var newKey = colDef.Key;
+
+                    if (newKey != renameFrom)
+                    {
+                        if (newKey.Length == 0 || IsReservedKey(newKey))
+                        {
+                            colDef.Key = renameFrom;
+                            Eto.Forms.MessageBox.Show($"'{newKey}' can't be used as a key name.", "Rename Key", MessageBoxButtons.OK, MessageBoxType.Warning);
+                            RefreshSettingsGrid();
+                            return;
+                        }
+
+                        _store.RenameKey(renameFrom, newKey, out int conflicts);
+
+                        // Renaming onto an existing column merges into it instead of creating a duplicate.
+                        var duplicate = _columns.FirstOrDefault(c => c != colDef && c.Key.Equals(newKey, StringComparison.Ordinal));
+                        if (duplicate != null) _columns.Remove(colDef);
+
+                        if (conflicts > 0)
+                        {
+                            // Those objects keep their value under the old key, so keep that column.
+                            if (!_columns.Any(c => c.Key.Equals(renameFrom, StringComparison.Ordinal)))
+                                _columns.Add(new ColumnDefinition { Key = renameFrom });
+                            Eto.Forms.MessageBox.Show(
+                                $"{conflicts} object(s) already had a different value for '{newKey}'. They were left unchanged and still use '{renameFrom}'.",
+                                "Rename Key", MessageBoxButtons.OK, MessageBoxType.Warning);
                         }
                     }
                 }
@@ -266,9 +297,10 @@ namespace RhinoUserTextDatabase.UI
 
             btnAddColumn.Click += (s, e) => {
                 var nk = _newKeyTextBox.Text.Trim();
-                if (!string.IsNullOrEmpty(nk) && !_columns.Any(c => c.Key.Equals(nk, StringComparison.OrdinalIgnoreCase))) {
+                if (!string.IsNullOrEmpty(nk) && !IsReservedKey(nk) && !_columns.Any(c => c.Key.Equals(nk, StringComparison.OrdinalIgnoreCase))) {
                     _columns.Add(new ColumnDefinition { Key = nk });
                     _newKeyTextBox.Text = string.Empty;
+                    SaveSchema();
                     RefreshSettingsGrid();
                     UpdateDynamicDropdowns();
                     InitializeGrid();
@@ -285,6 +317,7 @@ namespace RhinoUserTextDatabase.UI
                     if (idx > 0) {
                         _columns.RemoveAt(idx);
                         _columns.Insert(idx - 1, sel);
+                        SaveSchema();
                         RefreshSettingsGrid();
                         if (sel != null) { int row = _settingsDataStore.IndexOf(sel); if (row >= 0) { _settingsGrid.SelectRow(row); } }
                         InitializeGrid();
@@ -298,6 +331,7 @@ namespace RhinoUserTextDatabase.UI
                     if (idx >= 0 && idx < _columns.Count - 1) {
                         _columns.RemoveAt(idx);
                         _columns.Insert(idx + 1, sel);
+                        SaveSchema();
                         RefreshSettingsGrid();
                         if (sel != null) { int row = _settingsDataStore.IndexOf(sel); if (row >= 0) { _settingsGrid.SelectRow(row); } }
                         InitializeGrid();
@@ -314,11 +348,9 @@ namespace RhinoUserTextDatabase.UI
                         Eto.Forms.MessageBoxType.Warning);
                         
                     if (result == Eto.Forms.DialogResult.Yes) {
-                        // Wipe data from all tracked objects
-                        foreach (var obj in _rawObjects) {
-                            obj.SetUserString(sel.Key, null);
-                        }
-                        
+                        // One undo step; only objects that have the key are modified.
+                        _store.DeleteKey(sel.Key);
+
                         _columns.Remove(sel);
                         SaveSchema();
                         RefreshSettingsGrid();
@@ -398,24 +430,20 @@ namespace RhinoUserTextDatabase.UI
                 var val = _selectValueDropDown.SelectedKey;
                 if (string.IsNullOrEmpty(key) || val == null) return;
 
+                var doc = Doc;
+                if (doc == null) return;
+
+                var ids = _rawObjects.Where(o => (o.GetUserString(key) ?? "") == val).Select(o => o.ObjectId).ToList();
+
                 _isUpdatingSelection = true;
-                
-                if (!add && !remove) RhinoDoc.ActiveDoc?.Objects.UnselectAll();
-
-                foreach (var obj in _rawObjects)
+                try
                 {
-                    bool match = (obj.GetUserString(key) ?? "") == val;
-                    if (!match) continue;
-                    
-                    var rhObj = RhinoDoc.ActiveDoc?.Objects.FindId(obj.ObjectId);
-                    if (rhObj == null) continue;
-
-                    if (remove) RhinoDoc.ActiveDoc?.Objects.Select(obj.ObjectId, false, true);
-                    else RhinoDoc.ActiveDoc?.Objects.Select(obj.ObjectId, true, true);
+                    if (!add && !remove) doc.Objects.UnselectAll();
+                    SelectIds(ids, !remove);
+                    doc.Views.Redraw();
                 }
-                
-                RhinoDoc.ActiveDoc?.Views.Redraw();
-                _isUpdatingSelection = false;
+                finally { _isUpdatingSelection = false; }
+                ScheduleStatsUpdate();
                 
                 if (_showSelectedOnlyCheckbox.Checked == true) 
                 {
@@ -542,7 +570,8 @@ namespace RhinoUserTextDatabase.UI
                 var linkEmail = new LinkButton { Text = "digital@weareenzyme.com" };
                 linkEmail.Click += (s, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = "mailto:digital@weareenzyme.com", UseShellExecute = true });
                 
-                var lblVersion = new Label { Text = "v1.1.44 Beta", TextColor = Eto.Drawing.Colors.Gray };
+                var asmVersion = typeof(UserTextDatabasePanel).Assembly.GetName().Version;
+                var lblVersion = new Label { Text = asmVersion == null ? "Beta" : $"v{asmVersion.Major}.{asmVersion.Minor}.{asmVersion.Build} Beta", TextColor = Eto.Drawing.Colors.Gray };
                 
                 var leftStack = new StackLayout { Orientation = Orientation.Vertical, Items = { logoView }, VerticalContentAlignment = VerticalAlignment.Center };
                 var rightStack = new StackLayout { 
@@ -760,101 +789,272 @@ namespace RhinoUserTextDatabase.UI
             }
 
 
-            RhinoDoc.AddRhinoObject += OnAddObject;
-            RhinoDoc.DeleteRhinoObject += OnDeleteObject;
+            Subscribe();
+            LoadAllObjects();
+        }
+
+        // ---------- Document events ----------
+
+        private void Subscribe()
+        {
+            if (_subscribed) return;
+            _subscribed = true;
+            RhinoDoc.AddRhinoObject += OnObjectChanged;
+            RhinoDoc.DeleteRhinoObject += OnObjectChanged;
+            RhinoDoc.UndeleteRhinoObject += OnObjectChanged;
+            RhinoDoc.ReplaceRhinoObject += OnReplaceObject;
+            RhinoDoc.ModifyObjectAttributes += OnModifyAttributes;
             RhinoDoc.SelectObjects += OnSelectionChanged;
             RhinoDoc.DeselectObjects += OnSelectionChanged;
-            
-            LoadAllObjects();
+            RhinoDoc.DeselectAllObjects += OnDeselectAll;
+            RhinoDoc.LayerTableEvent += OnLayerTableEvent;
+            RhinoDoc.EndOpenDocument += OnDocumentChanged;
+            RhinoDoc.NewDocument += OnDocumentChanged;
+            RhinoDoc.ActiveDocumentChanged += OnActiveDocumentChanged;
+            RhinoDoc.CloseDocument += OnCloseDocument;
+        }
+
+        private void Unsubscribe()
+        {
+            if (!_subscribed) return;
+            _subscribed = false;
+            RhinoDoc.AddRhinoObject -= OnObjectChanged;
+            RhinoDoc.DeleteRhinoObject -= OnObjectChanged;
+            RhinoDoc.UndeleteRhinoObject -= OnObjectChanged;
+            RhinoDoc.ReplaceRhinoObject -= OnReplaceObject;
+            RhinoDoc.ModifyObjectAttributes -= OnModifyAttributes;
+            RhinoDoc.SelectObjects -= OnSelectionChanged;
+            RhinoDoc.DeselectObjects -= OnSelectionChanged;
+            RhinoDoc.DeselectAllObjects -= OnDeselectAll;
+            RhinoDoc.LayerTableEvent -= OnLayerTableEvent;
+            RhinoDoc.EndOpenDocument -= OnDocumentChanged;
+            RhinoDoc.NewDocument -= OnDocumentChanged;
+            RhinoDoc.ActiveDocumentChanged -= OnActiveDocumentChanged;
+            RhinoDoc.CloseDocument -= OnCloseDocument;
+            if (_idleScheduled) { RhinoApp.Idle -= OnIdle; _idleScheduled = false; }
+        }
+
+        private bool IsOurDoc(RhinoDoc? doc) => doc != null && _store.IsSameDoc(doc);
+
+        private void MarkDirty(Guid id)
+        {
+            _dirtyIds.Add(id);
+            ScheduleIdle();
+        }
+
+        private void OnObjectChanged(object? sender, RhinoObjectEventArgs e)
+        {
+            if (_store.IsWriting || e.TheObject == null || !IsOurDoc(e.TheObject.Document)) return;
+            MarkDirty(e.ObjectId);
+        }
+
+        private void OnReplaceObject(object? sender, RhinoReplaceObjectEventArgs e)
+        {
+            if (_store.IsWriting || !IsOurDoc(e.Document)) return;
+            MarkDirty(e.ObjectId);
+            // Geometry may have moved: the 3D Audit cache must be rebuilt.
+            _conduit?.Invalidate();
+        }
+
+        private void OnModifyAttributes(object? sender, RhinoModifyObjectAttributesEventArgs e)
+        {
+            if (_store.IsWriting || e.RhinoObject == null || !IsOurDoc(e.Document)) return;
+            MarkDirty(e.RhinoObject.Id);
+        }
+
+        private void OnLayerTableEvent(object? sender, Rhino.DocObjects.Tables.LayerTableEventArgs e)
+        {
+            if (!IsOurDoc(e.Document)) return;
+            // Layer visibility / lock state feeds the "Show Visible" and "Hide Locked" filters.
+            _pendingGridRefresh = true;
+            ScheduleIdle();
+        }
+
+        // Open, Import (merge) and New: reload everything.
+        private void OnDocumentChanged(object? sender, EventArgs e)
+        {
+            _pendingReload = true;
+            ScheduleIdle();
+        }
+
+        // Mac: switching windows. ProcessPendingChanges reloads only if the active doc really changed.
+        private void OnActiveDocumentChanged(object? sender, DocumentEventArgs e)
+        {
+            ScheduleIdle();
+        }
+
+        private void OnCloseDocument(object? sender, DocumentEventArgs e)
+        {
+            if (!IsOurDoc(e.Document)) return;
+            _pendingReload = true;
+            ScheduleIdle();
+        }
+
+        private void ScheduleIdle()
+        {
+            if (_idleScheduled) return;
+            _idleScheduled = true;
+            RhinoApp.Idle += OnIdle;
+        }
+
+        private void OnIdle(object? sender, EventArgs e)
+        {
+            RhinoApp.Idle -= OnIdle;
+            _idleScheduled = false;
+            // While hidden, keep the queue and process it when the panel is shown again.
+            if (!_isPanelVisible) return;
+            ProcessPendingChanges();
+        }
+
+        /// <summary>Applies queued document changes to the store and refreshes the grid once.</summary>
+        private void ProcessPendingChanges()
+        {
+            if (_pendingReload || (RhinoDoc.ActiveDoc != null && !_store.IsSameDoc(RhinoDoc.ActiveDoc)))
+            {
+                _pendingReload = false;
+                _pendingGridRefresh = false;
+                _dirtyIds.Clear();
+                LoadAllObjects();
+                return;
+            }
+
+            var doc = Doc;
+            if (doc == null) { _dirtyIds.Clear(); return; }
+
+            bool changed = _pendingGridRefresh;
+            _pendingGridRefresh = false;
+            var updatedRows = new List<ObjectRowModel>();
+            foreach (var id in _dirtyIds)
+            {
+                var obj = doc.Objects.FindId(id);
+                if (obj != null && !obj.IsDeleted && UserTextStore.IsSupported(obj))
+                    updatedRows.Add(_store.AddOrUpdate(obj));
+                else
+                    _store.Remove(id);
+                changed = true;
+            }
+            _dirtyIds.Clear();
+            if (!changed) return;
+
+            if (DiscoverColumns(updatedRows)) RebuildColumns();
+            else RefreshGrid();
+        }
+
+        private static bool IsReservedKey(string key) =>
+            key.Equals("Name", StringComparison.OrdinalIgnoreCase) || key.Equals("Type", StringComparison.OrdinalIgnoreCase) ||
+            key.Equals("ObjectId", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Adds a column for every key found on these rows that has no column yet.</summary>
+        private bool DiscoverColumns(IEnumerable<ObjectRowModel> rows)
+        {
+            var existingKeys = new HashSet<string>(_columns.Select(c => c.Key), StringComparer.OrdinalIgnoreCase);
+            bool added = false;
+            foreach (var row in rows)
+            {
+                foreach (var key in row.Values.Keys)
+                {
+                    if (existingKeys.Add(key))
+                    {
+                        _columns.Add(new ColumnDefinition { Key = key, IsDropdown = false, Options = new List<string>() });
+                        added = true;
+                    }
+                }
+            }
+            return added;
+        }
+
+        private void RebuildColumns()
+        {
+            UpdateDynamicDropdowns();
             RefreshSettingsGrid();
             InitializeGrid();
-            
+        }
+
+        private List<Guid> GetRhinoSelectedIds()
+        {
+            var doc = Doc;
+            if (doc == null) return new List<Guid>();
+            return doc.Objects.GetSelectedObjects(false, false).Select(o => o.Id).ToList();
+        }
+
+        private void SelectIds(IEnumerable<Guid> ids, bool select)
+        {
+            var doc = Doc;
+            if (doc == null) return;
+            var list = ids as ICollection<Guid> ?? ids.ToList();
+            if (list.Count > 0) doc.Objects.Select(list, select);
+        }
+
+        /// <summary>
+        /// After values were written: regroup/refilter only when the edited key affects grouping,
+        /// sorting or filtering; otherwise a cheap repaint is enough.
+        /// </summary>
+        private void AfterValuesChanged(string key)
+        {
+            bool structural =
+                !string.IsNullOrWhiteSpace(_filterTextBox?.Text) ||
+                (_hideEmptyObjectsCheckbox?.Checked ?? false) ||
+                (_sortByDropDown?.SelectedKey == key) ||
+                (_groupDropdown1?.SelectedKey == key) || (_groupDropdown2?.SelectedKey == key) || (_groupDropdown3?.SelectedKey == key);
+
+            if (structural) RefreshGrid();
+            else _grid?.ReloadData();
+
+            if (_conduit != null && _conduit.Enabled) Doc?.Views.Redraw();
         }
 
         private void SaveSchema()
         {
-            if (RhinoDoc.ActiveDoc == null) return;
+            var doc = Doc;
+            if (doc == null) return;
             try {
                 string json = JsonSerializer.Serialize(_columns);
-                RhinoDoc.ActiveDoc.Strings.SetString("UserTextDB", "Schema", json);
+                doc.Strings.SetString("UserTextDB", "Schema", json);
             } catch { }
         }
 
+        /// <summary>Replaces the column list with the one saved in the document (order, visibility, dropdowns).</summary>
         private void LoadSchema()
         {
-            if (RhinoDoc.ActiveDoc == null) return;
-            string json = RhinoDoc.ActiveDoc.Strings.GetValue("UserTextDB", "Schema");
-            if (!string.IsNullOrEmpty(json))
-            {
-                try {
-                    var savedCols = JsonSerializer.Deserialize<System.Collections.Generic.List<ColumnDefinition>>(json);
-                    if (savedCols != null && savedCols.Count > 0)
-                    {
-                        var existingKeys = new System.Collections.Generic.HashSet<string>(_columns.Select(c => c.Key), StringComparer.OrdinalIgnoreCase);
-                        foreach (var sc in savedCols)
-                        {
-                            if (!existingKeys.Contains(sc.Key))
-                            {
-                                _columns.Add(sc);
-                                existingKeys.Add(sc.Key);
-                            }
-                            else
-                            {
-                                var match = _columns.First(c => c.Key.Equals(sc.Key, StringComparison.OrdinalIgnoreCase));
-                                match.IsDropdown = sc.IsDropdown;
-                                match.Options = sc.Options;
-                            }
-                        }
-                    }
-                } catch { }
-            }
+            _columns = new List<ColumnDefinition>();
+            var doc = Doc;
+            if (doc == null) return;
+            string json = doc.Strings.GetValue("UserTextDB", "Schema");
+            if (string.IsNullOrEmpty(json)) return;
+            try {
+                var savedCols = JsonSerializer.Deserialize<List<ColumnDefinition>>(json);
+                if (savedCols == null) return;
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var sc in savedCols)
+                {
+                    if (sc == null || string.IsNullOrWhiteSpace(sc.Key) || IsReservedKey(sc.Key) || !seen.Add(sc.Key)) continue;
+                    sc.Options ??= new List<string>();
+                    _columns.Add(sc);
+                }
+            } catch { }
         }
 
         private void LoadAllObjects()
         {
-            _rawObjects.Clear();
-            if (RhinoDoc.ActiveDoc == null) return;
-            
-            LoadSchema();
-            
-            var settings = new Rhino.DocObjects.ObjectEnumeratorSettings
+            _dirtyIds.Clear();
+            _pendingReload = false;
+            var doc = RhinoDoc.ActiveDoc;
+            bool docChanged = !_store.IsSameDoc(doc);
+            _store.Load(doc);
+
+            if (_conduit != null)
             {
-                NormalObjects = true,
-                LockedObjects = true,
-                HiddenObjects = true,
-                ActiveObjects = true,
-                DeletedObjects = false
-            };
-            
-            var existingKeys = new HashSet<string>(_columns.Select(c => c.Key), StringComparer.OrdinalIgnoreCase);
-            bool newColumnsAdded = false;
-            
-            foreach (var rhObj in RhinoDoc.ActiveDoc.Objects.GetObjectList(settings))
-            {
-                _rawObjects.Add(new ObjectRowModel(rhObj));
-                var userStrings = rhObj.Attributes.GetUserStrings();
-                foreach (string key in userStrings.AllKeys)
-                {
-                    if (!existingKeys.Contains(key))
-                    {
-                        existingKeys.Add(key);
-                        _columns.Add(new ColumnDefinition { Key = key, IsDropdown = false, Options = new List<string>() });
-                        newColumnsAdded = true;
-                    }
-                }
+                _conduit.Doc = doc;
+                _conduit.Invalidate();
             }
-            
-            if (newColumnsAdded)
-            {
-                SaveSchema();
-                UpdateDynamicDropdowns();
-                RefreshSettingsGrid();
-                InitializeGrid();
-            }
-            else
-            {
-                RefreshGrid();
-            }
+
+            // Columns are per document. Newly discovered keys are shown but not written into the
+            // schema until the user changes column settings, so opening a file never marks it modified.
+            if (docChanged || _columns.Count == 0) LoadSchema();
+            DiscoverColumns(_rawObjects);
+
+            if (docChanged) LoadViewStates();
+            RebuildColumns();
         }
 
 
@@ -862,8 +1062,8 @@ namespace RhinoUserTextDatabase.UI
         {
             if (_viewStatesDropDown == null) return;
             _viewStatesDropDown.Items.Clear();
-            if (RhinoDoc.ActiveDoc == null) return;
-            string json = RhinoDoc.ActiveDoc.Strings.GetValue("UserTextDB", "ViewStates");
+            if (Doc == null) return;
+            string json = Doc.Strings.GetValue("UserTextDB", "ViewStates");
             if (!string.IsNullOrEmpty(json))
             {
                 try {
@@ -880,10 +1080,10 @@ namespace RhinoUserTextDatabase.UI
         private void SaveViewState()
         {
             var name = _newStateNameTextBox?.Text?.Trim();
-            if (string.IsNullOrEmpty(name) || RhinoDoc.ActiveDoc == null) return;
+            if (string.IsNullOrEmpty(name) || Doc == null) return;
             
             var states = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<string>>();
-            string json = RhinoDoc.ActiveDoc.Strings.GetValue("UserTextDB", "ViewStates");
+            string json = Doc.Strings.GetValue("UserTextDB", "ViewStates");
             if (!string.IsNullOrEmpty(json))
             {
                 try { 
@@ -895,7 +1095,7 @@ namespace RhinoUserTextDatabase.UI
             var visibleKeys = _columns.Where(c => c.IsVisible).Select(c => c.Key).ToList();
             states[name] = visibleKeys;
             
-            RhinoDoc.ActiveDoc.Strings.SetString("UserTextDB", "ViewStates", JsonSerializer.Serialize(states));
+            Doc.Strings.SetString("UserTextDB", "ViewStates", JsonSerializer.Serialize(states));
             if (_newStateNameTextBox != null) _newStateNameTextBox.Text = "";
             LoadViewStates();
             _viewStatesDropDown.SelectedKey = name;
@@ -903,10 +1103,10 @@ namespace RhinoUserTextDatabase.UI
         
         private void ApplyViewState()
         {
-            if (_viewStatesDropDown == null || _viewStatesDropDown.SelectedIndex < 0 || RhinoDoc.ActiveDoc == null) return;
+            if (_viewStatesDropDown == null || _viewStatesDropDown.SelectedIndex < 0 || Doc == null) return;
             var name = _viewStatesDropDown.SelectedKey;
             
-            string json = RhinoDoc.ActiveDoc.Strings.GetValue("UserTextDB", "ViewStates");
+            string json = Doc.Strings.GetValue("UserTextDB", "ViewStates");
             if (string.IsNullOrEmpty(json)) return;
             try {
                 var states = JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<string>>>(json);
@@ -940,17 +1140,17 @@ namespace RhinoUserTextDatabase.UI
         
         private void DeleteViewState()
         {
-            if (_viewStatesDropDown == null || _viewStatesDropDown.SelectedIndex < 0 || RhinoDoc.ActiveDoc == null) return;
+            if (_viewStatesDropDown == null || _viewStatesDropDown.SelectedIndex < 0 || Doc == null) return;
             var name = _viewStatesDropDown.SelectedKey;
             
-            string json = RhinoDoc.ActiveDoc.Strings.GetValue("UserTextDB", "ViewStates");
+            string json = Doc.Strings.GetValue("UserTextDB", "ViewStates");
             if (string.IsNullOrEmpty(json)) return;
             try {
                 var states = JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<string>>>(json);
                 if (states != null && states.ContainsKey(name))
                 {
                     states.Remove(name);
-                    RhinoDoc.ActiveDoc.Strings.SetString("UserTextDB", "ViewStates", JsonSerializer.Serialize(states));
+                    Doc.Strings.SetString("UserTextDB", "ViewStates", JsonSerializer.Serialize(states));
                     LoadViewStates();
                 }
             } catch { }
@@ -972,7 +1172,7 @@ namespace RhinoUserTextDatabase.UI
             }
             else
             {
-                groups = items.GroupBy(o => string.IsNullOrEmpty(o.GetUserString(currentKey)) ? "Unassigned" : o.GetUserString(currentKey)).OrderBy(g => g.Key);
+                groups = items.GroupBy(o => { var v = o.GetUserString(currentKey); return string.IsNullOrEmpty(v) ? "Unassigned" : v; }).OrderBy(g => g.Key);
             }
             
             var result = new System.Collections.Generic.List<DatabaseTreeItem>();
@@ -987,64 +1187,46 @@ namespace RhinoUserTextDatabase.UI
             return result;
         }
 
-        private void OnAddObject(object? sender, RhinoObjectEventArgs e)
-        {
-            if (!_isPanelVisible) { _needsRefresh = true; return; }
-            if (e.TheObject != null && !_rawObjects.Any(r => r.ObjectId == e.TheObject.Id))
-            {
-                _rawObjects.Add(new ObjectRowModel(e.TheObject));
-                
-                bool newColumnsAdded = false;
-                var existingKeys = new HashSet<string>(_columns.Select(c => c.Key), StringComparer.OrdinalIgnoreCase);
-                var userStrings = e.TheObject.Attributes.GetUserStrings();
-                
-                foreach (string key in userStrings.AllKeys)
-                {
-                    if (!existingKeys.Contains(key))
-                    {
-                        existingKeys.Add(key);
-                        _columns.Add(new ColumnDefinition { Key = key, IsDropdown = false, Options = new List<string>() });
-                        newColumnsAdded = true;
-                    }
-                }
-                
-                if (newColumnsAdded)
-                {
-                    UpdateDynamicDropdowns();
-                    InitializeGrid();
-                }
-                else
-                {
-                    RefreshGrid();
-                }
-            }
-        }
-
-        private void OnDeleteObject(object? sender, RhinoObjectEventArgs e)
-        {
-            if (!_isPanelVisible) { _needsRefresh = true; return; }
-            if (e.TheObject != null)
-            {
-                int removed = _rawObjects.RemoveAll(r => r.ObjectId == e.TheObject.Id);
-                if (removed > 0) RefreshGrid();
-            }
-        }
-
         private void OnSelectionChanged(object? sender, RhinoObjectSelectionEventArgs e)
         {
-            if (!_isPanelVisible) 
+            if (!IsOurDoc(e.Document)) return;
+            HandleSelectionChanged();
+        }
+
+        private void OnDeselectAll(object? sender, RhinoDeselectAllObjectsEventArgs e)
+        {
+            if (!IsOurDoc(e.Document)) return;
+            HandleSelectionChanged();
+        }
+
+        private void HandleSelectionChanged()
+        {
+            bool showSelectedOnly = _showSelectedOnlyCheckbox?.Checked == true;
+            if (!_isPanelVisible)
             {
-                if (_showSelectedOnlyCheckbox != null && _showSelectedOnlyCheckbox.Checked == true) _needsRefresh = true;
+                if (showSelectedOnly) { _pendingGridRefresh = true; ScheduleIdle(); }
                 return;
             }
-            
-            Application.Instance.AsyncInvoke(() => UpdateStatsLabel());
 
-            if (!_isUpdatingSelection && _showSelectedOnlyCheckbox != null && _showSelectedOnlyCheckbox.Checked == true)
+            ScheduleStatsUpdate();
+
+            if (!_isUpdatingSelection && showSelectedOnly)
             {
-                // Defer refresh to let Rhino finish its internal selection state updates
-                Application.Instance.AsyncInvoke(() => RefreshGrid());
+                // Coalesced: Rhino can raise many selection events for one user action.
+                _pendingGridRefresh = true;
+                ScheduleIdle();
             }
+        }
+
+        private void ScheduleStatsUpdate()
+        {
+            if (_statsScheduled) return;
+            _statsScheduled = true;
+            Application.Instance.AsyncInvoke(() =>
+            {
+                _statsScheduled = false;
+                UpdateStatsLabel();
+            });
         }
 
         private void InitializeGrid()
@@ -1053,6 +1235,8 @@ namespace RhinoUserTextDatabase.UI
             {
                 oldGrid.DataStore = null;
                 oldGrid.KeyDown -= OnGridKeyDown;
+                oldGrid.SelectionChanged -= OnGridSelectionChanged;
+                oldGrid.CellEdited -= OnCellEdited;
             }
             
             _gridContainer.Content = null;
@@ -1074,7 +1258,12 @@ namespace RhinoUserTextDatabase.UI
                 _grid.Columns.Add(new GridColumn
                 {
                     HeaderText = "Name",
-                    DataCell = new TextBoxCell { Binding = Binding.Property<DatabaseTreeItem, string>(r => r.Name) },
+                    DataCell = new TextBoxCell
+                    {
+                        Binding = Binding.Delegate<DatabaseTreeItem, string>(
+                            r => r.Name,
+                            (r, val) => ApplyCellEdit(r, NameKey, val))
+                    },
                     Editable = true
                 });
             }
@@ -1084,7 +1273,7 @@ namespace RhinoUserTextDatabase.UI
                 _grid.Columns.Add(new GridColumn
                 {
                     HeaderText = "Type",
-                    DataCell = new TextBoxCell { Binding = Binding.Property<DatabaseTreeItem, string>(r => r.Type) },
+                    DataCell = new TextBoxCell { Binding = Binding.Delegate<DatabaseTreeItem, string>(r => r.Type) },
                     Editable = false
                 });
             }
@@ -1107,7 +1296,7 @@ namespace RhinoUserTextDatabase.UI
                             DataStore = statusOptions,
                             Binding = Binding.Delegate<DatabaseTreeItem, object>(
                                 r => r.GetValue(columnKey),
-                                (r, val) => { if (val != null) r.SetValue(columnKey, val.ToString()); }
+                                (r, val) => { if (val != null) ApplyCellEdit(r, columnKey, val.ToString()); }
                             )
                         },
                         Editable = true
@@ -1123,7 +1312,7 @@ namespace RhinoUserTextDatabase.UI
                         {
                             Binding = Binding.Delegate<DatabaseTreeItem, string>(
                                 r => r.GetValue(columnKey),
-                                (r, val) => r.SetValue(columnKey, val)
+                                (r, val) => ApplyCellEdit(r, columnKey, val)
                             )
                         },
                         Editable = true
@@ -1135,167 +1324,168 @@ namespace RhinoUserTextDatabase.UI
             RefreshGrid();
         }
 
+        private const string NameKey = "Name";
+        private string? _lastEditKey;
+
+        /// <summary>
+        /// Writes one edited cell. The edit is applied to the edited row (or every object in an edited
+        /// group) plus the other selected rows, or the Rhino selection when grid sync is off, all as a
+        /// single undo step.
+        /// </summary>
+        private void ApplyCellEdit(DatabaseTreeItem item, string key, string? value)
+        {
+            var newValue = value ?? string.Empty;
+            // A group cell left at *VARIES* means the user didn't change it.
+            if (item.IsGroup && newValue == DatabaseTreeItem.Varies) return;
+            // Renaming a group row would rename every object in it to the same name; not supported.
+            if (item.IsGroup && key == NameKey) return;
+
+            var targets = new List<ObjectRowModel>();
+            item.CollectRows(targets);
+
+            bool syncOff = _syncSelectionCheckbox != null && _syncSelectionCheckbox.Checked == false;
+            var rhSelected = syncOff ? GetRhinoSelectedIds() : new List<Guid>();
+            var selectedItems = _grid?.SelectedItems.OfType<DatabaseTreeItem>().ToList() ?? new List<DatabaseTreeItem>();
+
+            if (syncOff && item.RowModel != null && rhSelected.Count > 1 && rhSelected.Contains(item.RowModel.ObjectId))
+            {
+                foreach (var id in rhSelected)
+                {
+                    var row = _store.Find(id);
+                    if (row != null) targets.Add(row);
+                }
+            }
+            else if (selectedItems.Count > 1 && selectedItems.Contains(item))
+            {
+                foreach (var selected in selectedItems)
+                {
+                    if (selected.IsGroup && key == NameKey) continue;
+                    selected.CollectRows(targets);
+                }
+            }
+
+            int changed = key == NameKey
+                ? _store.SetName(targets, newValue, "UserTextDB: Rename objects")
+                : _store.SetValue(targets, key, newValue, $"UserTextDB: Set '{key}'");
+            if (changed > 0) _lastEditKey = key;
+        }
+
         private void OnCellEdited(object? sender, GridViewCellEventArgs e)
         {
             _lastEditedColumn = e.Column;
-            var item = e.Item as DatabaseTreeItem;
-            if (item != null)
-            {
-                string header = _grid.Columns[e.Column].HeaderText;
-                if (header == "Type") return;
-                
-                bool isNameCol = header == "Name";
-                var colDef = isNameCol ? null : _columns.FirstOrDefault(c => c.Key == header);
-                
-                if (!isNameCol && colDef == null) return;
-                
-                var newValue = isNameCol ? item.Name : item.GetValue(colDef.Key);
-
-                var selectedItems = _grid.SelectedItems.OfType<DatabaseTreeItem>().ToList();
-                
-                // If they disabled Sync, we can use the actual Rhino selection for batch editing!
-                var rhSelected = RhinoDoc.ActiveDoc?.Objects.GetSelectedObjects(false, false).Select(o => o.Id).ToList() ?? new List<Guid>();
-                
-                if (_syncSelectionCheckbox != null && _syncSelectionCheckbox.Checked == false && item.RowModel != null && rhSelected.Contains(item.RowModel.ObjectId) && rhSelected.Count > 1)
-                {
-                    foreach (var rhId in rhSelected)
-                    {
-                        var row = _rawObjects.FirstOrDefault(r => r.ObjectId == rhId);
-                        if (row != null && row.ObjectId != item.RowModel.ObjectId) 
-                        {
-                            if (isNameCol) row.ObjectName = newValue;
-                            else row.SetUserString(colDef.Key, newValue);
-                        }
-                    }
-                    _grid.ReloadData();
-                }
-                else if (selectedItems.Contains(item) && selectedItems.Count > 1)
-                {
-                    foreach (var selected in selectedItems)
-                    {
-                        if (selected != item) 
-                        {
-                            if (isNameCol) selected.Name = newValue;
-                            else selected.SetValue(colDef.Key, newValue);
-                        }
-                    }
-                    _grid.ReloadData();
-                }
-            }
+            var key = _lastEditKey;
+            _lastEditKey = null;
+            if (key == null) return;
+            // Deferred so the grid has finished its own edit cycle before it is reloaded.
+            Application.Instance.AsyncInvoke(() => AfterValuesChanged(key));
         }
 
-        
-        private bool MatchesFilter(Models.ObjectRowModel o, string filterText)
+        // ---------- Filtering ----------
+
+        private sealed class FilterTerm
         {
-            if (string.IsNullOrWhiteSpace(filterText)) return true;
+            public bool Exclude;
+            public string? Column;   // lower-case column filter ("mat" in "mat:wood"), or null
+            public string Text = ""; // matched case-insensitively
+            public List<string> TargetKeys = new List<string>();
+        }
+
+        /// <summary>The search box parsed once per refresh instead of once per object.</summary>
+        private sealed class FilterQuery
+        {
+            public bool IsEmpty = true;
+            public System.Text.RegularExpressions.Regex? Regex;
+            public bool InvalidRegex;
+            public List<List<FilterTerm>> Blocks = new List<List<FilterTerm>>();
+            public List<string> AllKeys = new List<string>();
+        }
+
+        private FilterQuery BuildFilter(string? filterText)
+        {
+            var q = new FilterQuery { AllKeys = _columns.Select(c => c.Key).ToList() };
+            if (string.IsNullOrWhiteSpace(filterText)) return q;
+            q.IsEmpty = false;
 
             if (_regexToggle != null && _regexToggle.Checked)
             {
                 try
                 {
-                    var regex = new System.Text.RegularExpressions.Regex(filterText, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                    if (regex.IsMatch(o.ObjectName) || regex.IsMatch(o.ObjectType)) return true;
-                    foreach (var c in _columns)
-                    {
-                        var val = o.GetUserString(c.Key) ?? "";
-                        if (regex.IsMatch(val)) return true;
-                    }
-                    return false;
+                    q.Regex = new System.Text.RegularExpressions.Regex(filterText,
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+                        TimeSpan.FromMilliseconds(200));
                 }
-                catch
-                {
-                    // Invalid regex, fail safely
-                    return false;
-                }
+                catch { q.InvalidRegex = true; }
+                return q;
             }
 
-            var andBlocks = filterText.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
-
-            foreach (var block in andBlocks)
+            foreach (var block in filterText.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 string b = block.Trim();
-                if (string.IsNullOrEmpty(b)) continue;
-
-                var orTerms = b.Split(new[] { " OR ", " | " }, StringSplitOptions.RemoveEmptyEntries);
-                bool blockMatched = false;
-                
-                foreach (var t in orTerms)
+                if (b.Length == 0) continue;
+                var terms = new List<FilterTerm>();
+                foreach (var t in b.Split(new[] { " OR ", " | " }, StringSplitOptions.RemoveEmptyEntries))
                 {
                     string term = t.Trim();
-                    if (string.IsNullOrEmpty(term)) continue;
-
-                    bool exclude = false;
-                    if (term.StartsWith("-"))
-                    {
-                        exclude = true;
-                        term = term.Substring(1).Trim();
-                    }
-
-                    string targetColumn = null;
+                    if (term.Length == 0) continue;
+                    var ft = new FilterTerm();
+                    if (term.StartsWith("-")) { ft.Exclude = true; term = term.Substring(1).Trim(); }
                     int colonIdx = term.IndexOf(':');
                     if (colonIdx > 0)
                     {
-                        targetColumn = term.Substring(0, colonIdx).Trim().ToLowerInvariant();
+                        ft.Column = term.Substring(0, colonIdx).Trim().ToLowerInvariant();
                         term = term.Substring(colonIdx + 1).Trim();
+                        var col = ft.Column;
+                        ft.TargetKeys = q.AllKeys.Where(k => k.IndexOf(col, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
                     }
-                    
-                    term = term.ToLowerInvariant();
-                    bool termMatched = false;
-                    
-                    if (string.IsNullOrEmpty(targetColumn))
-                    {
-                        if (o.ObjectName.ToLowerInvariant().Contains(term) ||
-                            o.ObjectType.ToLowerInvariant().Contains(term) ||
-                            _columns.Any(c => (o.GetUserString(c.Key) ?? "").ToLowerInvariant().Contains(term)))
-                        {
-                            termMatched = true;
-                        }
-                    }
-                    else
-                    {
-                        if (targetColumn == "name" && o.ObjectName.ToLowerInvariant().Contains(term)) termMatched = true;
-                        else if (targetColumn == "type" && o.ObjectType.ToLowerInvariant().Contains(term)) termMatched = true;
-                        else
-                        {
-                            var targetCols = _columns.Where(c => c.Key.ToLowerInvariant().Contains(targetColumn)).ToList();
-                            if (targetCols.Any(c => (o.GetUserString(c.Key) ?? "").ToLowerInvariant().Contains(term)))
-                            {
-                                termMatched = true;
-                            }
-                        }
-                    }
-
-                    if (exclude) termMatched = !termMatched;
-
-                    if (termMatched)
-                    {
-                        blockMatched = true;
-                        break; 
-                    }
+                    ft.Text = term;
+                    terms.Add(ft);
                 }
+                if (terms.Count > 0) q.Blocks.Add(terms);
+            }
+            return q;
+        }
 
-                if (!blockMatched) return false;
+        private static bool ContainsIgnoreCase(string? haystack, string needle) =>
+            needle.Length == 0 || (haystack != null && haystack.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0);
+
+        private static bool MatchesFilter(ObjectRowModel o, FilterQuery q)
+        {
+            if (q.IsEmpty) return true;
+
+            if (q.Regex != null || q.InvalidRegex)
+            {
+                if (q.Regex == null) return false; // invalid regex: show nothing, as before
+                try
+                {
+                    if (q.Regex.IsMatch(o.ObjectName) || q.Regex.IsMatch(o.ObjectType)) return true;
+                    foreach (var key in q.AllKeys)
+                        if (q.Regex.IsMatch(o.GetUserString(key))) return true;
+                }
+                catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { }
+                return false;
             }
 
-            return true;
-        }
-        private bool IsObjectLocked(ObjectRowModel o)
-        {
-            var rhObj = RhinoDoc.ActiveDoc?.Objects.FindId(o.ObjectId);
-            if (rhObj == null) return false;
-            if (rhObj.IsLocked) return true;
-            var layer = RhinoDoc.ActiveDoc?.Layers[rhObj.Attributes.LayerIndex];
-            if (layer != null && layer.IsLocked) return true;
-            return false;
-        }
+            foreach (var block in q.Blocks)
+            {
+                bool blockMatched = false;
+                foreach (var term in block)
+                {
+                    bool termMatched;
+                    if (term.Column == null)
+                    {
+                        termMatched = ContainsIgnoreCase(o.ObjectName, term.Text) ||
+                                      ContainsIgnoreCase(o.ObjectType, term.Text) ||
+                                      q.AllKeys.Any(k => ContainsIgnoreCase(o.GetUserString(k), term.Text));
+                    }
+                    else if (term.Column == "name" && ContainsIgnoreCase(o.ObjectName, term.Text)) termMatched = true;
+                    else if (term.Column == "type" && ContainsIgnoreCase(o.ObjectType, term.Text)) termMatched = true;
+                    else termMatched = term.TargetKeys.Any(k => ContainsIgnoreCase(o.GetUserString(k), term.Text));
 
-        private bool IsObjectVisible(ObjectRowModel o)
-        {
-            var rhObj = RhinoDoc.ActiveDoc?.Objects.FindId(o.ObjectId);
-            if (rhObj == null) return false;
-            if (rhObj.IsHidden) return false;
-            var layer = RhinoDoc.ActiveDoc?.Layers[rhObj.Attributes.LayerIndex];
-            if (layer != null && !layer.IsVisible) return false;
+                    if (term.Exclude) termMatched = !termMatched;
+                    if (termMatched) { blockMatched = true; break; }
+                }
+                if (!blockMatched) return false;
+            }
             return true;
         }
 
@@ -1304,18 +1494,45 @@ namespace RhinoUserTextDatabase.UI
             if (_grid != null) _grid.DataStore = null;
             _dataStore.Clear();
             
-            var filterText = _filterTextBox?.Text?.ToLowerInvariant() ?? "";
-            
-            // Filter raw objects
+            var doc = Doc;
+            var query = BuildFilter(_filterTextBox?.Text);
             bool hideEmpty = _hideEmptyObjectsCheckbox?.Checked ?? false;
             bool hideLocked = _hideLockedCheckbox?.Checked ?? false;
-            var filtered = _rawObjects.Where(o => 
-                MatchesFilter(o, _filterTextBox?.Text) &&
-                (!(_showSelectedOnlyCheckbox?.Checked ?? false) || (RhinoDoc.ActiveDoc?.Objects.FindId(o.ObjectId)?.IsSelected(false) > 0)) &&
-                (!(_showVisibleOnlyCheckbox?.Checked ?? false) || IsObjectVisible(o)) &&
-                (!hideLocked || !IsObjectLocked(o)) &&
-                (!hideEmpty || _columns.Any(c => !string.IsNullOrEmpty(o.GetUserString(c.Key))))
-            ).ToList();
+            bool selectedOnly = _showSelectedOnlyCheckbox?.Checked ?? false;
+            bool visibleOnly = _showVisibleOnlyCheckbox?.Checked ?? false;
+            bool needsObject = selectedOnly || visibleOnly || hideLocked;
+
+            // Layer state looked up once per layer, not once per object.
+            var layerState = new Dictionary<int, (bool Visible, bool Locked)>();
+            (bool Visible, bool Locked) GetLayerState(int index)
+            {
+                if (layerState.TryGetValue(index, out var st)) return st;
+                var layer = (index >= 0 && doc != null && index < doc.Layers.Count) ? doc.Layers[index] : null;
+                st = layer == null ? (true, false) : (layer.IsVisible, layer.IsLocked);
+                layerState[index] = st;
+                return st;
+            }
+
+            var filtered = new List<ObjectRowModel>();
+            foreach (var o in _rawObjects)
+            {
+                if (hideEmpty && !o.HasAnyValue) continue;
+                if (!MatchesFilter(o, query)) continue;
+
+                if (needsObject)
+                {
+                    var rhObj = doc?.Objects.FindId(o.ObjectId);
+                    if (rhObj == null) continue;
+                    if (selectedOnly && rhObj.IsSelected(false) <= 0) continue;
+                    if (visibleOnly || hideLocked)
+                    {
+                        var ls = GetLayerState(rhObj.Attributes.LayerIndex);
+                        if (visibleOnly && (rhObj.IsHidden || !ls.Visible)) continue;
+                        if (hideLocked && (rhObj.IsLocked || ls.Locked)) continue;
+                    }
+                }
+                filtered.Add(o);
+            }
             
             if (_conduit != null)
             {
@@ -1348,7 +1565,7 @@ namespace RhinoUserTextDatabase.UI
             }
             
             if (_grid != null) _grid.DataStore = _dataStore;
-            if (_conduit != null && _conduit.Enabled) RhinoDoc.ActiveDoc?.Views.Redraw();
+            if (_conduit != null && _conduit.Enabled) doc?.Views.Redraw();
 
             _displayedObjectCount = filtered.Count;
             UpdateStatsLabel();
@@ -1356,15 +1573,16 @@ namespace RhinoUserTextDatabase.UI
 
         private void UpdateStatsLabel()
         {
-            if (_statsLabel == null || _rawObjects == null) return;
+            if (_statsLabel == null) return;
             
-            int total = _rawObjects.Count;
+            int total = _store.Count;
             int displayed = _displayedObjectCount;
             
             int selected = 0;
-            if (Rhino.RhinoDoc.ActiveDoc != null)
+            var doc = Doc;
+            if (doc != null)
             {
-                selected = System.Linq.Enumerable.Count(Rhino.RhinoDoc.ActiveDoc.Objects.GetSelectedObjects(false, false));
+                selected = doc.Objects.GetSelectedObjects(false, false).Count();
             }
             
             string searchText = _filterTextBox?.Text ?? "";
@@ -1413,163 +1631,145 @@ namespace RhinoUserTextDatabase.UI
         
         private void OnGridSelectionChanged(object? sender, EventArgs e)
         {
-            if (_isUpdatingSelection || RhinoDoc.ActiveDoc == null || (_syncSelectionCheckbox != null && _syncSelectionCheckbox.Checked == false)) return;
+            var doc = Doc;
+            if (_isUpdatingSelection || doc == null || _grid == null || (_syncSelectionCheckbox != null && _syncSelectionCheckbox.Checked == false)) return;
+
+            var rows = new List<ObjectRowModel>();
+            foreach (var item in _grid.SelectedItems.OfType<DatabaseTreeItem>()) item.CollectRows(rows);
+
             _isUpdatingSelection = true;
-            
-            RhinoDoc.ActiveDoc.Objects.UnselectAll();
-            
-            foreach (var item in _grid.SelectedItems)
+            try
             {
-                if (item is DatabaseTreeItem dti && !dti.IsGroup && dti.RowModel != null)
-                {
-                    RhinoDoc.ActiveDoc.Objects.Select(dti.RowModel.ObjectId, true, true);
-                }
-                else if (item is DatabaseTreeItem group)
-                {
-                    SelectGroupChildren(group);
-                }
+                doc.Objects.UnselectAll();
+                SelectIds(rows.Select(r => r.ObjectId).Distinct(), true);
+                doc.Views.Redraw();
             }
-            
-            RhinoDoc.ActiveDoc.Views.Redraw();
-            _isUpdatingSelection = false;
+            finally { _isUpdatingSelection = false; }
             UpdateStatsLabel();
         }
 
-        private void SelectGroupChildren(DatabaseTreeItem group)
-        {
-            if (RhinoDoc.ActiveDoc == null) return;
-            foreach (var child in group.Children)
-            {
-                if (child is DatabaseTreeItem cdti && !cdti.IsGroup && cdti.RowModel != null)
-                    RhinoDoc.ActiveDoc.Objects.Select(cdti.RowModel.ObjectId, true, true);
-                else if (child is DatabaseTreeItem cGroup)
-                    SelectGroupChildren(cGroup);
-            }
-        }
+        // ---------- CSV ----------
 
         private void ExportToCsv()
         {
             var dialog = new Eto.Forms.SaveFileDialog { Filters = { new FileFilter("CSV Files", ".csv") } };
-            if (dialog.ShowDialog(this) == DialogResult.Ok)
+            if (dialog.ShowDialog(this) != DialogResult.Ok) return;
+
+            // Excel opens a CSV with the list separator of the user's locale (";" in Spain) and only
+            // detects UTF-8 when the file starts with a BOM.
+            char sep = CsvUtil.ExcelSeparator();
+            var keys = _columns.Where(c => c.IsVisible).Select(c => c.Key).ToList();
+            try
             {
-                using (var writer = new System.IO.StreamWriter(dialog.FileName))
+                using (var writer = new System.IO.StreamWriter(dialog.FileName, false, new System.Text.UTF8Encoding(true)))
                 {
                     var headers = new List<string> { "ObjectId", "Name", "Type" };
-                    headers.AddRange(_columns.Where(c => c.IsVisible).Select(c => c.Key));
-                    writer.WriteLine(string.Join(",", headers.Select(EscapeCsv)));
-                    
+                    headers.AddRange(keys);
+                    writer.WriteLine(string.Join(sep, headers.Select(h => CsvUtil.Escape(h, sep))));
+
                     foreach (var obj in _rawObjects)
                     {
-                        var row = new List<string> { obj.ObjectId.ToString(), obj.ObjectName, obj.ObjectType };
-                        foreach (var col in _columns.Where(c => c.IsVisible))
+                        var row = new List<string>
                         {
-                            row.Add(EscapeCsv(obj.GetUserString(col.Key)));
-                        }
-                        writer.WriteLine(string.Join(",", row));
+                            obj.ObjectId.ToString(),
+                            CsvUtil.Escape(obj.ObjectName, sep),
+                            CsvUtil.Escape(obj.ObjectType, sep)
+                        };
+                        foreach (var key in keys) row.Add(CsvUtil.Escape(obj.GetUserString(key), sep));
+                        writer.WriteLine(string.Join(sep, row));
                     }
                 }
             }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Could not write the file:\n{ex.Message}", "Export Error", MessageBoxButtons.OK, MessageBoxType.Error);
+            }
         }
 
+        /// <summary>
+        /// Columns are matched by header name, not position, so a sheet whose columns were reordered
+        /// in Excel imports correctly. An empty cell removes the key (same as clearing it in the grid).
+        /// The whole import is one undo step.
+        /// </summary>
         private void ImportFromCsv()
         {
             var dialog = new Eto.Forms.OpenFileDialog { Filters = { new FileFilter("CSV Files", ".csv") } };
-            if (dialog.ShowDialog(this) == DialogResult.Ok)
+            if (dialog.ShowDialog(this) != DialogResult.Ok) return;
+            if (Doc == null) return;
+
+            List<List<string>> table;
+            try
             {
-                using (var reader = new System.IO.StreamReader(dialog.FileName))
-                {
-                    var headerLine = reader.ReadLine();
-                    if (headerLine == null) return;
-                    var headers = ParseCsvLine(headerLine);
-                    
-                    int idIndex = headers.IndexOf("ObjectId");
-                    if (idIndex < 0) { MessageBox.Show("Invalid CSV format: Missing ObjectId column", "Import Error", MessageBoxButtons.OK); return; }
-                    
-                    var userTextHeaders = headers.Skip(3).ToList();
-                    bool columnsAdded = false;
-                    
-                    foreach(var key in userTextHeaders) {
-                        if (!_columns.Any(c => c.Key == key)) {
-                            _columns.Add(new ColumnDefinition { Key = key, IsDropdown = false, Options = new List<string>() });
-                            columnsAdded = true;
-                        }
-                    }
-                    
-                    if (columnsAdded)
-                    {
-                        InitializeGrid();
-                    }
-                    
-                    while (!reader.EndOfStream)
-                    {
-                        var line = reader.ReadLine();
-                        if (string.IsNullOrEmpty(line)) continue;
-                        
-                        var values = ParseCsvLine(line);
-                        if (values.Count <= idIndex) continue;
-                        
-                        if (Guid.TryParse(values[idIndex], out Guid id))
-                        {
-                            var rhObj = RhinoDoc.ActiveDoc?.Objects.FindId(id);
-                            if (rhObj != null)
-                            {
-                                for (int i = 3; i < headers.Count && i < values.Count; i++)
-                                {
-                                    var key = headers[i];
-                                    var val = values[i];
-                                    rhObj.Attributes.SetUserString(key, val);
-                                }
-                                rhObj.CommitChanges();
-                            }
-                        }
-                    }
-                    
-                    LoadAllObjects(); // Reload to pick up fresh user strings
-                }
+                var text = CsvUtil.ReadAllText(dialog.FileName);
+                table = CsvUtil.Parse(text, CsvUtil.DetectSeparator(text));
             }
-        }
-
-        private string EscapeCsv(string? field)
-        {
-            if (string.IsNullOrEmpty(field)) return "";
-            if (field.Contains(",") || field.Contains("\"") || field.Contains("\n"))
-                return "\"" + field.Replace("\"", "\"\"") + "\"";
-            return field;
-        }
-
-        private List<string> ParseCsvLine(string line)
-        {
-            var result = new List<string>();
-            bool inQuotes = false;
-            var currentField = new System.Text.StringBuilder();
-
-            for (int i = 0; i < line.Length; i++)
+            catch (Exception ex)
             {
-                char c = line[i];
-                if (c == '\"')
-                {
-                    if (inQuotes && i + 1 < line.Length && line[i + 1] == '\"')
-                    {
-                        currentField.Append('\"');
-                        i++;
-                    }
-                    else
-                    {
-                        inQuotes = !inQuotes;
-                    }
-                }
-                else if (c == ',' && !inQuotes)
-                {
-                    result.Add(currentField.ToString());
-                    currentField.Clear();
-                }
-                else
-                {
-                    currentField.Append(c);
-                }
+                MessageBox.Show($"Could not read the file:\n{ex.Message}", "Import Error", MessageBoxButtons.OK, MessageBoxType.Error);
+                return;
             }
-            result.Add(currentField.ToString());
-            return result;
+            if (table.Count == 0) return;
+
+            var headers = table[0].Select(h => (h ?? "").Trim()).ToList();
+            int idIndex = headers.FindIndex(h => h.Equals("ObjectId", StringComparison.OrdinalIgnoreCase));
+            if (idIndex < 0) { MessageBox.Show("Invalid CSV format: Missing ObjectId column", "Import Error", MessageBoxButtons.OK); return; }
+            int nameIndex = headers.FindIndex(h => h.Equals("Name", StringComparison.OrdinalIgnoreCase));
+
+            // Every other non-empty header is a user text key ("Type" is read-only and ignored).
+            var keyColumns = new List<(int Index, string Key)>();
+            var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = headers.Count - 1; i >= 0; i--) // last duplicate header wins
+            {
+                var h = headers[i];
+                if (i == idIndex || i == nameIndex || h.Length == 0 || IsReservedKey(h)) continue;
+                if (seenKeys.Add(h)) keyColumns.Insert(0, (i, h));
+            }
+
+            var changes = new List<(ObjectRowModel Row, Action<ObjectAttributes> Change)>();
+            int unknownIds = 0;
+            for (int r = 1; r < table.Count; r++)
+            {
+                var values = table[r];
+                if (values.Count <= idIndex || !Guid.TryParse(values[idIndex].Trim(), out Guid id)) { if (values.Any(v => v.Length > 0)) unknownIds++; continue; }
+                var row = _store.Find(id);
+                if (row == null) { unknownIds++; continue; }
+
+                var sets = new List<(string Key, string Value)>();
+                var deletes = new List<string>();
+                foreach (var (index, key) in keyColumns)
+                {
+                    // A row shorter than the header (Excel trims trailing empty cells) means empty values.
+                    var v = index < values.Count ? values[index] : "";
+                    if (v.Length == 0) { if (row.HasUserString(key)) deletes.Add(key); }
+                    else if (row.GetUserString(key) != v || !row.HasUserString(key)) sets.Add((key, v));
+                }
+                string? newName = null;
+                if (nameIndex >= 0 && nameIndex < values.Count)
+                {
+                    var n = values[nameIndex];
+                    // Unnamed objects export as "Unnamed"; don't turn that into a real name on import.
+                    if (n != row.ObjectName && !(n == "Unnamed" && row.ObjectName == "Unnamed")) newName = n;
+                }
+                if (sets.Count == 0 && deletes.Count == 0 && newName == null) continue;
+
+                changes.Add((row, attrs =>
+                {
+                    foreach (var k in deletes) attrs.DeleteUserString(k);
+                    foreach (var (k, v) in sets) attrs.SetUserString(k, v);
+                    if (newName != null) attrs.Name = newName;
+                }));
+            }
+
+            int modified = _store.Apply(changes, "UserTextDB: Import CSV");
+
+            var existing = new HashSet<string>(_columns.Select(c => c.Key), StringComparer.OrdinalIgnoreCase);
+            foreach (var (_, key) in keyColumns)
+                if (existing.Add(key)) _columns.Add(new ColumnDefinition { Key = key });
+            RebuildColumns();
+
+            var msg = $"Updated {modified:N0} object(s).";
+            if (unknownIds > 0) msg += $"\n{unknownIds:N0} row(s) were skipped because their ObjectId is not in this document.";
+            MessageBox.Show(msg, "Import CSV", MessageBoxButtons.OK);
         }
 
         
@@ -1651,31 +1851,35 @@ namespace RhinoUserTextDatabase.UI
         public void PanelShown(uint documentSerialNumber, ShowPanelReason reason) 
         { 
             _isPanelVisible = true;
-            if (_needsRefresh) 
-            {
-                LoadAllObjects();
-                _needsRefresh = false;
-            }
+            // The panel may have been closed (events removed) and reopened on the same instance.
+            Subscribe();
+            if (_store.Doc == null || !_store.IsSameDoc(RhinoDoc.ActiveDoc)) _pendingReload = true;
+            ProcessPendingChanges();
         }
         
         public void PanelHidden(uint documentSerialNumber, ShowPanelReason reason) 
         { 
             _isPanelVisible = false;
         }
+
         public void PanelClosing(uint documentSerialNumber, bool documentIsClosing)
         {
-            RhinoDoc.AddRhinoObject -= OnAddObject;
-            RhinoDoc.DeleteRhinoObject -= OnDeleteObject;
-            RhinoDoc.SelectObjects -= OnSelectionChanged;
-            RhinoDoc.DeselectObjects -= OnSelectionChanged;
+            _isPanelVisible = false;
+            Unsubscribe();
             _conduit.Enabled = false;
+            if (_auditColumnDropDown != null && _auditColumnDropDown.SelectedIndex > 0)
+            {
+                _isUpdatingDropdowns = true;
+                try { _auditColumnDropDown.SelectedIndex = 0; } finally { _isUpdatingDropdowns = false; }
+            }
             
-            var activeView = RhinoDoc.ActiveDoc?.Views.ActiveView;
+            var activeView = Doc?.Views.ActiveView ?? RhinoDoc.ActiveDoc?.Views.ActiveView;
             if (activeView != null && _savedDisplayMode != null)
             {
                 activeView.ActiveViewport.DisplayMode = _savedDisplayMode;
                 _savedDisplayMode = null;
             }
+            Doc?.Views.Redraw();
         }
     }
 }
