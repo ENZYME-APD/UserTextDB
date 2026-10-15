@@ -36,13 +36,16 @@ foreach ($tfm in $frameworks) {
     }
 }
 
+# Pinned, versioned Yak CLI (the old /latest/ download is deprecated and cannot read
+# multi-framework packages). See https://developer.rhino3d.com/guides/yak/yak-cli-reference/
+$yakVersion = "0.15.1"
 if (-not (Test-Path "yak.exe")) {
-    Invoke-WebRequest -Uri "https://files.mcneel.com/yak/tools/latest/yak.exe" -OutFile "yak.exe"
+    Invoke-WebRequest -Uri "https://files.mcneel.com/yak/tools/$yakVersion/win-x64/yak.exe" -OutFile "yak.exe"
 }
 
 Push-Location $dist
 try {
-    $output = & ..\yak.exe build 2>&1 | Out-String
+    $output = & ..\yak.exe build --platform any 2>&1 | Out-String
     Write-Host $output
     if ($LASTEXITCODE -ne 0) { throw "yak build failed ($LASTEXITCODE):`n$output" }
     Write-Annotation "notice" "yak build" $output
