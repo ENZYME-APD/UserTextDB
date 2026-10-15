@@ -1,0 +1,42 @@
+name: Build
+
+# Compiles every push and pull request, and builds a test .yak package that can be
+# downloaded from the run's "Artifacts" section. Nothing is published to the
+# Rhino Package Manager here; that stays in yak-publish.yml.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '7.0.x'
+
+      - name: Build
+        run: dotnet build RhinoUserTextDatabase/RhinoUserTextDatabase.csproj --configuration Release
+
+      - name: Download Yak CLI
+        run: Invoke-WebRequest -Uri "https://files.mcneel.com/yak/tools/latest/yak.exe" -OutFile "yak.exe"
+
+      - name: Build Yak package
+        run: |
+          cd RhinoUserTextDatabase/bin/Release/net7.0
+          ..\..\..\..\yak.exe build
+
+      - name: Upload test package
+        uses: actions/upload-artifact@v4
+        with:
+          name: UserTextDB-${{ github.sha }}
+          path: |
+            RhinoUserTextDatabase/bin/Release/net7.0/*.yak
+            RhinoUserTextDatabase/bin/Release/net7.0/RhinoUserTextDatabase.rhp
+          retention-days: 14
