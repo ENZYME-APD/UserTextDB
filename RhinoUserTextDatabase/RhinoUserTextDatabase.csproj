@@ -1,7 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net7.0</TargetFramework>
+    <!-- net7.0: Rhino 8 default runtime (Windows and Mac).
+         net48:  Rhino 8 on Windows switched to .NET Framework (SetDotNetRuntime). -->
+    <TargetFrameworks>net48;net7.0</TargetFrameworks>
+    <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TargetExt>.rhp</TargetExt>
@@ -13,8 +16,19 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Eto.Forms" Version="2.11.0" />
-    <PackageReference Include="RhinoCommon" Version="8.35.26251.13001" />
+    <!-- .NET Framework has no System.Net.Http reference by default; the implicit using would not compile. -->
+    <Using Remove="System.Net.Http" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Compile against these only: Rhino provides RhinoCommon and Eto at runtime, so they must not be packaged. -->
+    <PackageReference Include="Eto.Forms" Version="2.11.0" ExcludeAssets="runtime" />
+    <PackageReference Include="RhinoCommon" Version="8.35.26251.13001" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <!-- Lets net48 build anywhere (CI, Mac) without the .NET Framework targeting pack installed. -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>

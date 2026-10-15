@@ -44,7 +44,7 @@ namespace RhinoUserTextDatabase.Models
             }
             catch (DecoderFallbackException)
             {
-                return Encoding.Latin1.GetString(bytes);
+                return Encoding.GetEncoding(28591).GetString(bytes); // Latin-1
             }
         }
 

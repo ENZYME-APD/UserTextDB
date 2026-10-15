@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Runtime.InteropServices;
 using Eto.Forms;
 using Eto.Drawing;
@@ -1008,7 +1007,7 @@ namespace RhinoUserTextDatabase.UI
             var doc = Doc;
             if (doc == null) return;
             try {
-                string json = JsonSerializer.Serialize(_columns);
+                string json = JsonUtil.Serialize(_columns);
                 doc.Strings.SetString("UserTextDB", "Schema", json);
             } catch { }
         }
@@ -1022,7 +1021,7 @@ namespace RhinoUserTextDatabase.UI
             string json = doc.Strings.GetValue("UserTextDB", "Schema");
             if (string.IsNullOrEmpty(json)) return;
             try {
-                var savedCols = JsonSerializer.Deserialize<List<ColumnDefinition>>(json);
+                var savedCols = JsonUtil.Deserialize<List<ColumnDefinition>>(json);
                 if (savedCols == null) return;
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var sc in savedCols)
@@ -1067,7 +1066,7 @@ namespace RhinoUserTextDatabase.UI
             if (!string.IsNullOrEmpty(json))
             {
                 try {
-                    var states = JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<string>>>(json);
+                    var states = JsonUtil.Deserialize<System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<string>>>(json);
                     if (states != null)
                     {
                         foreach (var key in states.Keys) _viewStatesDropDown.Items.Add(key);
@@ -1087,7 +1086,7 @@ namespace RhinoUserTextDatabase.UI
             if (!string.IsNullOrEmpty(json))
             {
                 try { 
-                    var deserialized = JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<string>>>(json);
+                    var deserialized = JsonUtil.Deserialize<System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<string>>>(json);
                     if (deserialized != null) states = deserialized;
                 } catch { }
             }
@@ -1095,7 +1094,7 @@ namespace RhinoUserTextDatabase.UI
             var visibleKeys = _columns.Where(c => c.IsVisible).Select(c => c.Key).ToList();
             states[name] = visibleKeys;
             
-            Doc.Strings.SetString("UserTextDB", "ViewStates", JsonSerializer.Serialize(states));
+            Doc.Strings.SetString("UserTextDB", "ViewStates", JsonUtil.Serialize(states));
             if (_newStateNameTextBox != null) _newStateNameTextBox.Text = "";
             LoadViewStates();
             _viewStatesDropDown.SelectedKey = name;
@@ -1109,7 +1108,7 @@ namespace RhinoUserTextDatabase.UI
             string json = Doc.Strings.GetValue("UserTextDB", "ViewStates");
             if (string.IsNullOrEmpty(json)) return;
             try {
-                var states = JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<string>>>(json);
+                var states = JsonUtil.Deserialize<System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<string>>>(json);
                 if (states != null && states.ContainsKey(name))
                 {
                     var keys = states[name];
@@ -1146,11 +1145,11 @@ namespace RhinoUserTextDatabase.UI
             string json = Doc.Strings.GetValue("UserTextDB", "ViewStates");
             if (string.IsNullOrEmpty(json)) return;
             try {
-                var states = JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<string>>>(json);
+                var states = JsonUtil.Deserialize<System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<string>>>(json);
                 if (states != null && states.ContainsKey(name))
                 {
                     states.Remove(name);
-                    Doc.Strings.SetString("UserTextDB", "ViewStates", JsonSerializer.Serialize(states));
+                    Doc.Strings.SetString("UserTextDB", "ViewStates", JsonUtil.Serialize(states));
                     LoadViewStates();
                 }
             } catch { }
@@ -1665,7 +1664,7 @@ namespace RhinoUserTextDatabase.UI
                 {
                     var headers = new List<string> { "ObjectId", "Name", "Type" };
                     headers.AddRange(keys);
-                    writer.WriteLine(string.Join(sep, headers.Select(h => CsvUtil.Escape(h, sep))));
+                    writer.WriteLine(string.Join(sep.ToString(), headers.Select(h => CsvUtil.Escape(h, sep))));
 
                     foreach (var obj in _rawObjects)
                     {
@@ -1676,7 +1675,7 @@ namespace RhinoUserTextDatabase.UI
                             CsvUtil.Escape(obj.ObjectType, sep)
                         };
                         foreach (var key in keys) row.Add(CsvUtil.Escape(obj.GetUserString(key), sep));
-                        writer.WriteLine(string.Join(sep, row));
+                        writer.WriteLine(string.Join(sep.ToString(), row));
                     }
                 }
             }
