@@ -6,6 +6,18 @@
 param([string]$Configuration = "Release")
 $ErrorActionPreference = "Stop"
 
+# Errors and yak output are also written as GitHub annotations so they are visible in the
+# run summary (and through the API) without opening the raw log.
+function Write-Annotation([string]$level, [string]$title, [string]$text) {
+    $escaped = $text -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A'
+    Write-Host "::$level title=$title::$escaped"
+}
+
+trap {
+    Write-Annotation "error" "package-yak" ($_ | Out-String)
+    exit 1
+}
+
 $bin = "RhinoUserTextDatabase/bin/$Configuration"
 $dist = "dist"
 $frameworks = @("net48", "net7.0")
@@ -30,8 +42,10 @@ if (-not (Test-Path "yak.exe")) {
 
 Push-Location $dist
 try {
-    & ..\yak.exe build
-    if ($LASTEXITCODE -ne 0) { throw "yak build failed ($LASTEXITCODE)" }
+    $output = & ..\yak.exe build 2>&1 | Out-String
+    Write-Host $output
+    if ($LASTEXITCODE -ne 0) { throw "yak build failed ($LASTEXITCODE):`n$output" }
+    Write-Annotation "notice" "yak build" $output
 }
 finally { Pop-Location }
 
