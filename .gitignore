@@ -16,3 +16,16 @@ obj/
 
 # Patch files (we created these during development)
 *.patch
+
+# Packaging output (build/package-yak.ps1)
+dist/
+yak.exe
+
+# One-off scripts and editor leftovers
+*.py
+*.orig
+
+# Machine-specific folders created when HOME pointed at the repo
+Library/
+.local/
+.nuget/
