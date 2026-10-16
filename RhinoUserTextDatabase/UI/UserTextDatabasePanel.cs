@@ -594,7 +594,7 @@ namespace RhinoUserTextDatabase.UI
             var descFont = new Eto.Drawing.Font(SystemFonts.Default().Family, 11);
             
             var linkDocs = new LinkButton { Text = "📖 Read Documentation on GitHub" };
-            linkDocs.Click += (s, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = "https://enzyme-apd.github.io/UserTextDB/", UseShellExecute = true });
+            linkDocs.Click += (s, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = "https://github.com/ENZYME-APD/UserTextDB-Public#readme", UseShellExecute = true });
             
             // Force strict left-alignment by embedding inside a stretched vertical stack layout.
             // Wrapping horizontal stacks enforce minimum bounding box for the titles, ensuring exact left placement.

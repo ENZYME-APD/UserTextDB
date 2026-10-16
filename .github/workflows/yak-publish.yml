@@ -5,6 +5,9 @@ on:
     types: [published]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-and-publish:
     runs-on: windows-latest
@@ -28,3 +31,7 @@ jobs:
         run: |
           $yakFile = Get-ChildItem dist -Filter *.yak | Select-Object -ExpandProperty FullName
           .\yak.exe push $yakFile
+
+      - name: Archive package on the packages branch
+        shell: bash
+        run: bash build/export-package.sh
