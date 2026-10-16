@@ -62,6 +62,31 @@ namespace RhinoUserTextDatabase.Models
             return result;
         }
 
+        /// <summary>
+        /// Group summary for a column (Σ total, average, min, max or count of the objects in the group).
+        /// Cached until the data changes. Leaves return their own value.
+        /// </summary>
+        public string GetAggregate(string key, string aggregate)
+        {
+            if (!IsGroup || string.IsNullOrEmpty(aggregate)) return GetValue(key);
+
+            if (_groupValueCache == null || _cacheVersion != UserTextStore.DataVersion)
+            {
+                _groupValueCache = new Dictionary<string, string>();
+                _cacheVersion = UserTextStore.DataVersion;
+            }
+            var cacheKey = "\u0001" + aggregate + "\u0001" + key;
+            if (_groupValueCache.TryGetValue(cacheKey, out var cached)) return cached;
+
+            var rows = new List<ObjectRowModel>();
+            CollectRows(rows);
+            var values = new List<string>(rows.Count);
+            foreach (var row in rows) values.Add(row.GetUserString(key));
+            var result = Aggregates.Compute(aggregate, values);
+            _groupValueCache[cacheKey] = result;
+            return result;
+        }
+
         /// <summary>Adds this row, or every object row under this group, to the list.</summary>
         public void CollectRows(List<ObjectRowModel> into)
         {

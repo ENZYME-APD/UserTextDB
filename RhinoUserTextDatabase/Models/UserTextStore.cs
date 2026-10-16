@@ -111,6 +111,8 @@ namespace RhinoUserTextDatabase.Models
                     ? row.HasUserString(key)
                     : !(row.Values.TryGetValue(key, out var current) && current == v);
                 if (!needsChange) continue;
+                // A formula cell committed with its own (evaluated) result unchanged: keep the formula.
+                if (row.IsFormula(key) && row.GetUserString(key) == v) continue;
 
                 changes.Add((row, attrs =>
                 {
@@ -160,6 +162,13 @@ namespace RhinoUserTextDatabase.Models
                 }));
             }
             return Apply(changes, $"UserTextDB: Rename key '{oldKey}' to '{newKey}'");
+        }
+
+        /// <summary>Recalculate "@" columns on next use (layer renamed, units changed...).</summary>
+        public void InvalidateComputed()
+        {
+            foreach (var row in _byId.Values) row.InvalidateComputed();
+            DataVersion++;
         }
 
         public int DeleteKey(string key)

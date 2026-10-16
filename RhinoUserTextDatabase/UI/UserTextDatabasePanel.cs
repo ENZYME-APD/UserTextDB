@@ -221,6 +221,21 @@ namespace RhinoUserTextDatabase.UI
             );
             _settingsGrid.Columns.Add(new GridColumn { HeaderText = "Options (comma sep)", Editable = true, DataCell = new TextBoxCell { Binding = optionsBinding } });
 
+            // How group rows summarise the column (Σ, average, min, max, count).
+            var aggregateChoices = new List<string> { "None", Aggregates.Sum, Aggregates.Average, Aggregates.Min, Aggregates.Max, Aggregates.Count };
+            _settingsGrid.Columns.Add(new GridColumn
+            {
+                HeaderText = "Group Total",
+                Editable = true,
+                DataCell = new ComboBoxCell
+                {
+                    DataStore = aggregateChoices,
+                    Binding = Binding.Delegate<ColumnDefinition, object>(
+                        c => string.IsNullOrEmpty(c.Aggregate) ? "None" : c.Aggregate,
+                        (c, val) => { var v = val?.ToString() ?? ""; c.Aggregate = v == "None" ? "" : v; })
+                }
+            });
+
             string? oldKey = null;
             _settingsGrid.CellEditing += (s, e) => {
                 if (e.Column == 1) { oldKey = ((ColumnDefinition)e.Item).Key; }
@@ -231,6 +246,21 @@ namespace RhinoUserTextDatabase.UI
 
                 // Rename: only objects that actually have the old key are touched, and an object that
                 // already holds a different value under the new key is never overwritten.
+                if (e.Column == 1 && oldKey != null && ComputedColumns.IsComputed(oldKey))
+                {
+                    colDef.Key = oldKey;
+                    oldKey = null;
+                    Eto.Forms.MessageBox.Show("Columns starting with '@' are calculated from the geometry and can't be renamed.", "Rename Key", MessageBoxButtons.OK, MessageBoxType.Information);
+                    RefreshSettingsGrid();
+                    return;
+                }
+                if (e.Column == 2 && colDef.IsComputed && colDef.IsDropdown)
+                {
+                    colDef.IsDropdown = false;
+                    RefreshSettingsGrid();
+                    return;
+                }
+
                 if (e.Column == 1 && oldKey != null)
                 {
                     var renameFrom = oldKey;
@@ -339,6 +369,10 @@ namespace RhinoUserTextDatabase.UI
             };
             
             btnDeleteCol.Click += (s, e) => {
+                if (_settingsGrid.SelectedItem is ColumnDefinition computedSel && computedSel.IsComputed) {
+                    Eto.Forms.MessageBox.Show("Calculated '@' columns can't be deleted; untick 'Visible' to hide them.", "Delete Column", MessageBoxButtons.OK, MessageBoxType.Information);
+                    return;
+                }
                 if (_settingsGrid.SelectedItem is ColumnDefinition sel) {
                     var result = Eto.Forms.MessageBox.Show(
                         $"Are you sure you want to delete the column '{sel.Key}'?\n\nThis will permanently remove this UserText key from all objects in the document.",
@@ -864,7 +898,9 @@ namespace RhinoUserTextDatabase.UI
         private void OnLayerTableEvent(object? sender, Rhino.DocObjects.Tables.LayerTableEventArgs e)
         {
             if (!IsOurDoc(e.Document)) return;
-            // Layer visibility / lock state feeds the "Show Visible" and "Hide Locked" filters.
+            // Layer visibility / lock state feeds the "Show Visible" and "Hide Locked" filters,
+            // and a renamed layer changes the @Layer column.
+            _store.InvalidateComputed();
             _pendingGridRefresh = true;
             ScheduleIdle();
         }
@@ -941,7 +977,17 @@ namespace RhinoUserTextDatabase.UI
 
         private static bool IsReservedKey(string key) =>
             key.Equals("Name", StringComparison.OrdinalIgnoreCase) || key.Equals("Type", StringComparison.OrdinalIgnoreCase) ||
-            key.Equals("ObjectId", StringComparison.OrdinalIgnoreCase);
+            key.Equals("ObjectId", StringComparison.OrdinalIgnoreCase) || ComputedColumns.IsComputed(key);
+
+        /// <summary>Adds the calculated "@" columns (hidden) to the schema if they're missing.</summary>
+        private void EnsureComputedColumns()
+        {
+            foreach (var key in ComputedColumns.All)
+            {
+                if (_columns.Any(c => c.Key == key)) continue;
+                _columns.Add(new ColumnDefinition { Key = key, IsVisible = false, Aggregate = ComputedColumns.DefaultAggregate(key) });
+            }
+        }
 
         /// <summary>Adds a column for every key found on these rows that has no column yet.</summary>
         private bool DiscoverColumns(IEnumerable<ObjectRowModel> rows)
@@ -1026,7 +1072,8 @@ namespace RhinoUserTextDatabase.UI
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var sc in savedCols)
                 {
-                    if (sc == null || string.IsNullOrWhiteSpace(sc.Key) || IsReservedKey(sc.Key) || !seen.Add(sc.Key)) continue;
+                    if (sc == null || string.IsNullOrWhiteSpace(sc.Key) || (IsReservedKey(sc.Key) && !ComputedColumns.IsComputed(sc.Key)) || !seen.Add(sc.Key)) continue;
+                    sc.Aggregate ??= "";
                     sc.Options ??= new List<string>();
                     _columns.Add(sc);
                 }
@@ -1051,6 +1098,7 @@ namespace RhinoUserTextDatabase.UI
             // schema until the user changes column settings, so opening a file never marks it modified.
             if (docChanged || _columns.Count == 0) LoadSchema();
             DiscoverColumns(_rawObjects);
+            EnsureComputedColumns();
 
             if (docChanged) LoadViewStates();
             RebuildColumns();
@@ -1167,17 +1215,19 @@ namespace RhinoUserTextDatabase.UI
             System.Collections.Generic.IEnumerable<System.Linq.IGrouping<string, ObjectRowModel>> groups;
             if (currentKey == "Type")
             {
-                groups = items.GroupBy(o => o.ObjectType).OrderBy(g => g.Key);
+                groups = items.GroupBy(o => o.ObjectType).OrderBy(g => g.Key, NumberUtil.NaturalComparer.Instance);
             }
             else
             {
-                groups = items.GroupBy(o => { var v = o.GetUserString(currentKey); return string.IsNullOrEmpty(v) ? "Unassigned" : v; }).OrderBy(g => g.Key);
+                // Natural order ("Level 2" before "Level 10"); objects without a value go last.
+                groups = items.GroupBy(o => o.GetUserString(currentKey)).OrderBy(g => g.Key, NumberUtil.NaturalComparer.Instance);
             }
             
             var result = new System.Collections.Generic.List<DatabaseTreeItem>();
             foreach (var g in groups)
             {
-                string title = currentKey == "Type" ? $"Type: {g.Key}" : $"{currentKey}: {g.Key}";
+                string groupValue = string.IsNullOrEmpty(g.Key) ? "Unassigned" : g.Key;
+                string title = $"{currentKey}: {groupValue}";
                 var groupNode = new DatabaseTreeItem(title);
                 var children = GroupItems(g, keys, keyIndex + 1);
                 foreach (var c in children) groupNode.Children.Add(c);
@@ -1281,7 +1331,7 @@ namespace RhinoUserTextDatabase.UI
             {
                 var columnKey = colDef.Key;
                 
-                if (colDef.IsDropdown)
+                if (colDef.IsDropdown && !colDef.IsComputed)
                 {
                     var statusOptions = new List<string>(colDef.Options);
                     if (!statusOptions.Contains("")) statusOptions.Insert(0, "");
@@ -1294,7 +1344,7 @@ namespace RhinoUserTextDatabase.UI
                         {
                             DataStore = statusOptions,
                             Binding = Binding.Delegate<DatabaseTreeItem, object>(
-                                r => r.GetValue(columnKey),
+                                r => CellValue(r, colDef),
                                 (r, val) => { if (val != null) ApplyCellEdit(r, columnKey, val.ToString()); }
                             )
                         },
@@ -1310,11 +1360,11 @@ namespace RhinoUserTextDatabase.UI
                         DataCell = new TextBoxCell
                         {
                             Binding = Binding.Delegate<DatabaseTreeItem, string>(
-                                r => r.GetValue(columnKey),
+                                r => CellValue(r, colDef),
                                 (r, val) => ApplyCellEdit(r, columnKey, val)
                             )
                         },
-                        Editable = true
+                        Editable = !colDef.IsComputed
                     });
                 }
             }
@@ -1322,6 +1372,12 @@ namespace RhinoUserTextDatabase.UI
             _gridContainer.Content = _grid;
             RefreshGrid();
         }
+
+        /// <summary>Group rows show the column's total (Σ, avg…) when one is set, otherwise the shared value or *VARIES*.</summary>
+        private static string CellValue(DatabaseTreeItem row, ColumnDefinition column) =>
+            row.IsGroup && !string.IsNullOrEmpty(column.Aggregate)
+                ? row.GetAggregate(column.Key, column.Aggregate)
+                : row.GetValue(column.Key);
 
         private const string NameKey = "Name";
         private string? _lastEditKey;
@@ -1337,6 +1393,14 @@ namespace RhinoUserTextDatabase.UI
             var newValue = value ?? string.Empty;
             // A group cell left at *VARIES* means the user didn't change it.
             if (item.IsGroup && newValue == DatabaseTreeItem.Varies) return;
+            // Calculated columns are read-only.
+            if (ComputedColumns.IsComputed(key)) return;
+            // A group cell committed unchanged (e.g. its "Σ 1.234" total) must not be written to every object.
+            if (item.IsGroup)
+            {
+                var column = _columns.FirstOrDefault(c => c.Key == key);
+                if (column != null && newValue == CellValue(item, column)) return;
+            }
             // Renaming a group row would rename every object in it to the same name; not supported.
             if (item.IsGroup && key == NameKey) return;
 
@@ -1439,7 +1503,7 @@ namespace RhinoUserTextDatabase.UI
 
         private FilterQuery BuildFilter(string? filterText)
         {
-            var q = new FilterQuery { AllKeys = _columns.Select(c => c.Key).ToList() };
+            var q = new FilterQuery { AllKeys = _columns.Where(c => !c.IsComputed || c.IsVisible).Select(c => c.Key).ToList() };
             if (string.IsNullOrWhiteSpace(filterText)) return q;
             q.IsEmpty = false;
 
@@ -1579,9 +1643,11 @@ namespace RhinoUserTextDatabase.UI
             if (_sortByDropDown != null && _sortByDropDown.SelectedIndex > 0)
             {
                 var sortKey = _sortByDropDown.SelectedKey;
-                if (sortKey == "Type") filtered = filtered.OrderBy(o => o.ObjectType).ToList();
-                else if (sortKey == "Name") filtered = filtered.OrderBy(o => o.ObjectName).ToList();
-                else filtered = filtered.OrderBy(o => o.GetUserString(sortKey) ?? "").ToList();
+                // Natural order: numbers as numbers, "Level 2" before "Level 10", empty values last.
+                var natural = NumberUtil.NaturalComparer.Instance;
+                if (sortKey == "Type") filtered = filtered.OrderBy(o => o.ObjectType, natural).ToList();
+                else if (sortKey == "Name") filtered = filtered.OrderBy(o => o.ObjectName, natural).ToList();
+                else filtered = filtered.OrderBy(o => o.GetUserString(sortKey ?? ""), natural).ToList();
             }
 
             var activeGroupKeys = new System.Collections.Generic.List<string>();
@@ -1712,7 +1778,8 @@ namespace RhinoUserTextDatabase.UI
                             CsvUtil.Escape(obj.ObjectName, sep),
                             CsvUtil.Escape(obj.ObjectType, sep)
                         };
-                        foreach (var key in keys) row.Add(CsvUtil.Escape(obj.GetUserString(key), sep));
+                        // Stored text is exported as-is (formulas stay formulas); "@" columns export their calculated value.
+                        foreach (var key in keys) row.Add(CsvUtil.Escape(ComputedColumns.IsComputed(key) ? obj.GetUserString(key) : obj.GetRawValue(key), sep));
                         writer.WriteLine(string.Join(sep.ToString(), row));
                     }
                 }
@@ -1778,7 +1845,7 @@ namespace RhinoUserTextDatabase.UI
                     // A row shorter than the header (Excel trims trailing empty cells) means empty values.
                     var v = index < values.Count ? values[index] : "";
                     if (v.Length == 0) { if (row.HasUserString(key)) deletes.Add(key); }
-                    else if (row.GetUserString(key) != v || !row.HasUserString(key)) sets.Add((key, v));
+                    else if (row.GetRawValue(key) != v || !row.HasUserString(key)) sets.Add((key, v));
                 }
                 string? newName = null;
                 if (nameIndex >= 0 && nameIndex < values.Count)
@@ -1820,7 +1887,7 @@ namespace RhinoUserTextDatabase.UI
             if (_editColumnDropDown != null) {
                 _editColumnDropDown.Items.Clear();
                 _editColumnDropDown.Items.Add("--- Select Key ---");
-                foreach (var c in visibleCols) _editColumnDropDown.Items.Add(c.Key);
+                foreach (var c in visibleCols.Where(c => !c.IsComputed)) _editColumnDropDown.Items.Add(c.Key);
                 var existingEdit = _editColumnDropDown.Items.FirstOrDefault(i => i.Text == prevEdit);
                 if (existingEdit != null) _editColumnDropDown.SelectedKey = existingEdit.Key;
                 else _editColumnDropDown.SelectedIndex = 0;
