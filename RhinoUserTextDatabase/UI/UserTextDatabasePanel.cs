@@ -742,11 +742,21 @@ namespace RhinoUserTextDatabase.UI
             settingsLayout.AddRow(btnRowLayout);
             settingsLayout.AddRow(null);
 
+            // Each tab scrolls on its own. Without this, the widest row of controls (e.g. the filter
+            // checkboxes) set a minimum width for the whole panel, and in a narrow panel Rhino clipped
+            // the grid and its scrollbars off the right edge (GitHub issue #1).
+            Scrollable Scroll(Control content) => new Scrollable
+            {
+                Content = content,
+                Border = BorderType.None,
+                ExpandContentWidth = true,
+                ExpandContentHeight = true
+            };
             var tabs = new TabControl();
-            tabs.Pages.Add(new TabPage { Text = "Group & Select", Content = viewLayout });
-            tabs.Pages.Add(new TabPage { Text = "Batch Data", Content = batchLayout });
-            tabs.Pages.Add(new TabPage { Text = "Grid Settings", Content = settingsLayout });
-            tabs.Pages.Add(new TabPage { Text = "Info", Content = infoLayout });
+            tabs.Pages.Add(new TabPage { Text = "Group & Select", Content = Scroll(viewLayout) });
+            tabs.Pages.Add(new TabPage { Text = "Batch Data", Content = Scroll(batchLayout) });
+            tabs.Pages.Add(new TabPage { Text = "Grid Settings", Content = Scroll(settingsLayout) });
+            tabs.Pages.Add(new TabPage { Text = "Info", Content = Scroll(infoLayout) });
 
             LoadViewStates();
 
@@ -759,9 +769,19 @@ namespace RhinoUserTextDatabase.UI
             _statsLabel = new Label { Font = Eto.Drawing.SystemFonts.Default(10), TextColor = Eto.Drawing.Colors.Gray };
             var statsPanel = new Panel { Padding = new Padding(10, 5), Content = _statsLabel };
             
-            var bottomLayout = new DynamicLayout();
-            bottomLayout.AddRow(statsPanel);
-            bottomLayout.AddRow(_gridContainer);
+            // The grid always takes the remaining space and scrolls by itself.
+            var bottomLayout = new TableLayout
+            {
+                Rows =
+                {
+                    new TableRow(statsPanel),
+                    new TableRow(_gridContainer) { ScaleHeight = true }
+                }
+            };
+
+            const int controlsPreferredSize = 360; // controls area, when there is room for it
+            const int controlsMinimumSize = 120;
+            const int gridMinimumSize = 150;       // the grid always keeps at least this much
 
             var splitter = new Splitter
             {
@@ -769,24 +789,33 @@ namespace RhinoUserTextDatabase.UI
                 FixedPanel = SplitterFixedPanel.Panel1,
                 Panel1 = tabs,
                 Panel2 = bottomLayout,
-                Panel1MinimumSize = 360,
-                Position = 360
+                Panel1MinimumSize = controlsMinimumSize,
+                Panel2MinimumSize = gridMinimumSize,
+                Position = controlsPreferredSize
             };
+
+            // Previously the controls area was fixed at 360 px, so in a short panel the grid got
+            // little or no space. Now the controls give up space to keep the grid usable, and grow
+            // back to the size the user chose when the panel gets bigger again.
+            int preferredSplit = controlsPreferredSize;
+            bool clampingSplit = false;
+            void FitSplitter()
+            {
+                int total = splitter.Orientation == Orientation.Vertical ? splitter.Height : splitter.Width;
+                if (total <= 0) return;
+                int target = Math.Max(controlsMinimumSize, Math.Min(preferredSplit, total - gridMinimumSize));
+                if (target == splitter.Position) return;
+                clampingSplit = true;
+                try { splitter.Position = target; } finally { clampingSplit = false; }
+            }
+            splitter.PositionChanged += (s, e) => { if (!clampingSplit && splitter.Loaded) preferredSplit = splitter.Position; };
+            splitter.SizeChanged += (s, e) => FitSplitter();
 
             btnToggleLayout.Click += (s, e) =>
             {
-                if (splitter.Orientation == Orientation.Vertical)
-                {
-                    splitter.Orientation = Orientation.Horizontal;
-                    splitter.Panel1MinimumSize = 360;
-                    splitter.Position = 360;
-                }
-                else
-                {
-                    splitter.Orientation = Orientation.Vertical;
-                    splitter.Panel1MinimumSize = 360;
-                    splitter.Position = 360;
-                }
+                splitter.Orientation = splitter.Orientation == Orientation.Vertical ? Orientation.Horizontal : Orientation.Vertical;
+                preferredSplit = controlsPreferredSize;
+                FitSplitter();
             };
             
             
