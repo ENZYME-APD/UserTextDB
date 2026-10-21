@@ -9,7 +9,7 @@
     <Nullable>enable</Nullable>
     <TargetExt>.rhp</TargetExt>
     <GenerateYakPackage>true</GenerateYakPackage>
-    <Version>1.1.48</Version>
+    <Version>1.1.49</Version>
     <Title>User Text Database</Title>
     <Description>Excel-style database management for Rhino User Text.</Description>
     <Authors>Enzyme APD, Jorge Beneitez</Authors>

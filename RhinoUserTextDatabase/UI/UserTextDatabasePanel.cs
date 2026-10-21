@@ -780,8 +780,9 @@ namespace RhinoUserTextDatabase.UI
             };
 
             const int controlsPreferredSize = 360; // controls area, when there is room for it
-            const int controlsMinimumSize = 120;
-            const int gridMinimumSize = 150;       // the grid always keeps at least this much
+            const int controlsComfortSize = 120;   // shrink to this before taking space from the grid
+            const int controlsMinimumSize = 32;    // just the tab headers (very short panels)
+            const int gridMinimumSize = 150;       // the grid keeps at least this much when possible
 
             var splitter = new Splitter
             {
@@ -790,26 +791,31 @@ namespace RhinoUserTextDatabase.UI
                 Panel1 = tabs,
                 Panel2 = bottomLayout,
                 Panel1MinimumSize = controlsMinimumSize,
-                Panel2MinimumSize = gridMinimumSize,
                 Position = controlsPreferredSize
             };
 
-            // Previously the controls area was fixed at 360 px, so in a short panel the grid got
-            // little or no space. Now the controls give up space to keep the grid usable, and grow
-            // back to the size the user chose when the panel gets bigger again.
+            // The controls give up space so the grid stays usable, and grow back to the size the user
+            // chose when the panel gets bigger again. Priority, as the panel gets smaller:
+            //   1. shrink the controls from their preferred size down to 120 px, grid keeps >= 150 px;
+            //   2. in a very short panel (< 270 px) the grid wins: the controls shrink to just their
+            //      tab headers (32 px) and the grid takes everything else (GitHub issue #1).
+            // The user can still drag the divider to open the controls.
             int preferredSplit = controlsPreferredSize;
             bool clampingSplit = false;
             void FitSplitter()
             {
                 int total = splitter.Orientation == Orientation.Vertical ? splitter.Height : splitter.Width;
                 if (total <= 0) return;
-                int target = Math.Max(controlsMinimumSize, Math.Min(preferredSplit, total - gridMinimumSize));
+                int target = Math.Min(preferredSplit, total - gridMinimumSize);
+                if (target < controlsComfortSize)
+                    target = Math.Max(controlsMinimumSize, Math.Min(controlsComfortSize, total - gridMinimumSize));
                 if (target == splitter.Position) return;
                 clampingSplit = true;
                 try { splitter.Position = target; } finally { clampingSplit = false; }
             }
             splitter.PositionChanged += (s, e) => { if (!clampingSplit && splitter.Loaded) preferredSplit = splitter.Position; };
             splitter.SizeChanged += (s, e) => FitSplitter();
+            splitter.LoadComplete += (s, e) => FitSplitter();
 
             btnToggleLayout.Click += (s, e) =>
             {
