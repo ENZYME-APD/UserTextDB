@@ -10,7 +10,7 @@ description: >
   Features include a Live Data Grid, 3D Viewport Auditing, Batch Editing, and Bi-Directional CSV syncing.
 
 
-  Full documentation & tutorials: https://github.com/ENZYME-APD/UserTextDB-Public
-url: https://github.com/ENZYME-APD/UserTextDB-Public
+  Full documentation & tutorials: https://github.com/ENZYME-APD/UserTextDB
+url: https://github.com/ENZYME-APD/UserTextDB
 icon: icon.png
 keywords: [bim, metadata, usertext, database, excel, attribute, enzyme]

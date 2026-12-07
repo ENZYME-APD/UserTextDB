@@ -52,5 +52,20 @@ described in section 5 of the [LICENSE](LICENSE).
 2. Push to `main` and check the **Build** run.
 3. Run the **Publish to Rhino Package Manager** workflow. It also archives the `.yak` on the
    `packages` branch.
-4. Copy the `.yak` into the `release/` folder of
-   [UserTextDB-Public](https://github.com/ENZYME-APD/UserTextDB-Public) and update its changelog.
+4. Copy the `.yak` from the `packages` branch into the `release/` folder (replacing the previous one)
+   and add the version to the changelog in `README.md`.
+
+## Project layout
+
+| Path | What it is |
+| --- | --- |
+| `RhinoUserTextDatabase/PlugIn.cs` | Plugin entry point; registers the panel |
+| `RhinoUserTextDatabase/Commands/` | The `UserTextDB` command |
+| `RhinoUserTextDatabase/UI/UserTextDatabasePanel.cs` | The panel: grid, filters, grouping, batch edit, CSV, settings |
+| `RhinoUserTextDatabase/UI/DatabaseDisplayConduit.cs` | 3D Audit viewport colouring and legend |
+| `RhinoUserTextDatabase/Models/UserTextStore.cs` | In-memory index of user text; all writes, as single undo steps |
+| `RhinoUserTextDatabase/Models/ComputedColumns.cs` | Calculated `@` columns and group totals |
+| `.github/workflows/` | Build on every push; publish to the Rhino Package Manager |
+| `build/` | Yak packaging and package archiving scripts |
+| `release/` | The latest `.yak` for manual installation |
+| `Resources/MP4/` | Videos used in the README |

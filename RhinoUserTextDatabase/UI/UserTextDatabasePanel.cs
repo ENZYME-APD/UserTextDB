@@ -628,7 +628,7 @@ namespace RhinoUserTextDatabase.UI
             var descFont = new Eto.Drawing.Font(SystemFonts.Default().Family, 11);
             
             var linkDocs = new LinkButton { Text = "📖 Read Documentation on GitHub" };
-            linkDocs.Click += (s, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = "https://github.com/ENZYME-APD/UserTextDB-Public#readme", UseShellExecute = true });
+            linkDocs.Click += (s, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = "https://github.com/ENZYME-APD/UserTextDB#readme", UseShellExecute = true });
             var linkSource = new LinkButton { Text = "💻 Source code, issues & contributions (Apache 2.0)" };
             linkSource.Click += (s, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = "https://github.com/ENZYME-APD/UserTextDB", UseShellExecute = true });
             
