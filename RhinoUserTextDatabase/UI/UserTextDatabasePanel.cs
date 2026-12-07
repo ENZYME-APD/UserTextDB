@@ -629,6 +629,8 @@ namespace RhinoUserTextDatabase.UI
             
             var linkDocs = new LinkButton { Text = "📖 Read Documentation on GitHub" };
             linkDocs.Click += (s, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = "https://github.com/ENZYME-APD/UserTextDB-Public#readme", UseShellExecute = true });
+            var linkSource = new LinkButton { Text = "💻 Source code, issues & contributions (Apache 2.0)" };
+            linkSource.Click += (s, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = "https://github.com/ENZYME-APD/UserTextDB", UseShellExecute = true });
             
             // Force strict left-alignment by embedding inside a stretched vertical stack layout.
             // Wrapping horizontal stacks enforce minimum bounding box for the titles, ensuring exact left placement.
@@ -646,6 +648,8 @@ namespace RhinoUserTextDatabase.UI
                     new Label { Text = "For a detailed explanation, examples, and cheat sheets, please check out our documentation.", Wrap = WrapMode.Word, Font = descFont, TextAlignment = TextAlignment.Left },
                     new Panel { Height = 5 },
                     new StackLayout { Orientation = Orientation.Horizontal, Items = { linkDocs } },
+                    new Label { Text = "UserText DB is free and open source, licensed under the Apache License 2.0.", Wrap = WrapMode.Word, Font = descFont, TextAlignment = TextAlignment.Left },
+                    new StackLayout { Orientation = Orientation.Horizontal, Items = { linkSource } },
                     getSeparator(),
                     footerControl
                 }
@@ -825,36 +829,7 @@ namespace RhinoUserTextDatabase.UI
             };
             
             
-            bool isUnlocked = RhinoUserTextDatabasePlugIn.Instance?.Settings.GetBool("BetaUnlocked", false) ?? false;
-            DateTime expirationDate = new DateTime(2027, 1, 1);
-            
-            if (!isUnlocked && DateTime.Now > expirationDate)
-            {
-                var expLayout = new DynamicLayout { DefaultSpacing = new Size(10, 10), Padding = new Padding(20) };
-                expLayout.BeginVertical();
-                expLayout.AddRow(new Label { Text = "The Beta period for UserText DB has expired." });
-                var passInput = new TextBox { PlaceholderText = "Enter unlock key" };
-                var btnUnlock = new Button { Text = "Unlock" };
-                
-                btnUnlock.Click += (s, e) => {
-                    var encoded = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(passInput.Text));
-                    if (encoded == "ZW56eW1lMy4wLTIwMjc=") {
-                        RhinoUserTextDatabasePlugIn.Instance?.Settings.SetBool("BetaUnlocked", true);
-                        Content = splitter;
-                    } else {
-                        Eto.Forms.MessageBox.Show("Invalid unlock key.", "Error", MessageBoxButtons.OK, MessageBoxType.Error);
-                    }
-                };
-                
-                expLayout.AddRow(new StackLayout { Orientation = Orientation.Horizontal, Spacing = 5, Items = { passInput, btnUnlock } });
-                expLayout.EndVertical();
-                expLayout.AddRow(null);
-                Content = expLayout;
-            }
-            else
-            {
-                Content = splitter;
-            }
+            Content = splitter;
 
 
             Subscribe();
