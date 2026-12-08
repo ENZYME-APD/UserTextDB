@@ -3,7 +3,9 @@
   <PropertyGroup>
     <!-- net7.0: Rhino 8 default runtime (Windows and Mac).
          net48:  Rhino 8 on Windows switched to .NET Framework (SetDotNetRuntime). -->
-    <TargetFrameworks>net48;net7.0</TargetFrameworks>
+    <TargetFrameworks Condition="'$(TargetFrameworks)' == ''">net48;net7.0</TargetFrameworks>
+    <!-- SDK version compiled against. CI also builds with -p:RhinoCommonVersion=9.* to check Rhino 9. -->
+    <RhinoCommonVersion Condition="'$(RhinoCommonVersion)' == ''">8.35.26251.13001</RhinoCommonVersion>
     <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -24,8 +26,8 @@
 
   <ItemGroup>
     <!-- Compile against these only: Rhino provides RhinoCommon and Eto at runtime, so they must not be packaged. -->
-    <PackageReference Include="Eto.Forms" Version="2.11.0" ExcludeAssets="runtime" />
-    <PackageReference Include="RhinoCommon" Version="8.35.26251.13001" ExcludeAssets="runtime" />
+    <PackageReference Include="Eto.Forms" Version="2.11.0" ExcludeAssets="runtime" Condition="$(RhinoCommonVersion.StartsWith('8'))" />
+    <PackageReference Include="RhinoCommon" Version="$(RhinoCommonVersion)" ExcludeAssets="runtime" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
