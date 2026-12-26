@@ -10,6 +10,8 @@ obj/
 # Rhino specific
 *.rhp
 *.yak
+# ...except the package for manual installation
+!release/*.yak
 
 # Mac OS files
 .DS_Store
